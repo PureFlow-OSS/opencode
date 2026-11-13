@@ -6,7 +6,7 @@ Release notes for OpenCode V2, newest first.
 
 - **AI Factory Model Groups**: AI Factory stays first and lists all visible models, including favorites and recently used models. Shortcut sections no longer remove them from their provider group or restore hidden models.
 
-- **Tester Version Overview**: The updater records tester versions reported during update checks and displays the last report, check time and comparison with the published channel version in the Testers tab. Existing clients are supported; normal users are not tracked yet.
+- **Client Version Overview**: The Client-Versionen tab shows the last version reported per identified user across Normal, Beta and AI-Gilde, with search and comparison against the published channel version. Existing clients are supported, and the Testers tab retains its rollout view.
 
 - **Exa Search Through Windows Proxies**: Removed the separate PowerShell transport from Exa and Parallel web search. Search now uses the shared HTTP client and Windows proxy authentication, including on PCs with restricted PowerShell. Exa remains the default for AI Factory and supports keyless search.
 
