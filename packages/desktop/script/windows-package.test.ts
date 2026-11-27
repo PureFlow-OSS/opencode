@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { createRequire } from "node:module"
 import { statSync } from "node:fs"
-import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Schema } from "effect"
@@ -112,7 +112,7 @@ console.log("RESULT=" + JSON.stringify({
 test.skipIf(process.platform !== "win32")(
   "the Windows wrapper refreshes the updater ZIP with the current installer and changelog in the selected output",
   async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), "opencode-package-output-"))
+    const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "opencode-package-output-")))
 
     try {
       const desktop = path.join(root, "packages/desktop")
