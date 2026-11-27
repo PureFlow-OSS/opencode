@@ -100,6 +100,9 @@ try {
   await apply.click({ noWaitAfter: true })
   await expect.poll(recentHelperLogs, { timeout: 120_000 }).toContain("installer start command sent")
   console.log("Desktop exited and the update helper started the downloaded installer")
+} catch (error) {
+  console.error(error)
+  process.exitCode = 1
 } finally {
   feed.stop(true)
   if (app.exitCode === null) app.kill()
@@ -109,3 +112,7 @@ try {
   }
   console.log(await recentHelperLogs())
 }
+
+// The interactive installer belongs to the disposable runner after the handoff.
+// Finish even if the CDP transport still has pending handles after Electron exits.
+process.exit(Number(process.exitCode ?? 0))

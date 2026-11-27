@@ -48,7 +48,7 @@ jobs:
         run: |
           ./script/package-desktop-electron-win.ps1
           ./script/test-desktop-installer-win.ps1 -Installer ./packages/desktop/dist-corporate-smoke/opencode-desktop-win-x64.exe -ProductName "OpenCode Beta"
-      - name: Check, download and launch a real update in OpenCode
+      - name: Build the newer desktop release
         shell: pwsh
         env:
           OPENCODE_CHANNEL: beta
@@ -59,4 +59,10 @@ jobs:
           $next = "{0}.{1}.{2}" -f $version.Major, $version.Minor, ($version.Build + 1)
           $env:OPENCODE_VERSION = $next
           ./script/package-desktop-electron-win.ps1
-          bun run ./packages/app/e2e/windows-updater-smoke.ts ./packages/desktop/dist-corporate-update $current $next
+          "OPENCODE_SMOKE_BASELINE=$current" >> $env:GITHUB_ENV
+          "OPENCODE_SMOKE_TARGET=$next" >> $env:GITHUB_ENV
+      - name: Check, download and launch a real update in OpenCode
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          bun run ./packages/app/e2e/windows-updater-smoke.ts ./packages/desktop/dist-corporate-update $env:OPENCODE_SMOKE_BASELINE $env:OPENCODE_SMOKE_TARGET
