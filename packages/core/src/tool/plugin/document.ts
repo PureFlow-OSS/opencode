@@ -72,7 +72,7 @@ export const Plugin = define({
       context: Tool.Context,
       id: string | undefined,
       prompt: string,
-      media: readonly ContentPart[] = [],
+      media: readonly Extract<ContentPart, { type: "media" }>[] = [],
       maxTokens = 8192,
       kind: "vision" | "ocr" | "summary" = "summary",
     ) =>
@@ -107,13 +107,11 @@ export const Plugin = define({
           .generate(
             ai.request({
               model,
-              http: { headers: request.headers },
+              headers: request.headers,
               system: untrusted,
               messages: [Message.make({ role: "user", content: [Message.text(prompt), ...media] })],
-              generation: {
-                maxTokens:
-                  kind === "summary" ? worker.limit.output || undefined : Math.min(worker.limit.output || 4096, maxTokens),
-              },
+              maxTokens:
+                kind === "summary" ? worker.limit.output || undefined : Math.min(worker.limit.output || 4096, maxTokens),
             }),
           )
           .pipe(Effect.timeout("2 minutes"))
@@ -230,7 +228,12 @@ export const Plugin = define({
                   return [{ ...part, result: { ...part.result, value: value.flat() } }]
                 }),
               )
-              return Message.make({ ...message, content: content.flat() })
+              const parts = content.flat()
+              if (message.role === "user")
+                return { ...message, content: parts.filter((part) => part.type === "text" || part.type === "media") }
+              if (message.role === "tool")
+                return { ...message, content: parts.filter((part) => part.type === "tool-result") }
+              return message
             }),
           ),
         )

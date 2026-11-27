@@ -4,6 +4,8 @@ Release notes for OpenCode V2, newest first.
 
 ## Unreleased
 
+- **Corporate Upstream 2.4.2 Integration**: Integrated upstream 2.4.2 and adapted the corporate model catalog, proxy and OAuth, document processing, file encodings, extensions and desktop updater to its interfaces. Added Windows CI checks for NSIS and packaging and a full installer smoke workflow.
+
 - **AI Factory Model Groups**: AI Factory stays first and lists all visible models, including favorites and recently used models. Shortcut sections no longer remove them from their provider group or restore hidden models.
 
 - **Client Version Overview**: The Client-Versionen tab shows the last version reported per identified user across Normal, Beta and AI-Gilde, with search and comparison against the published channel version. Existing clients are supported, and the Testers tab retains its rollout view.

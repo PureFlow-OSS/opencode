@@ -221,12 +221,9 @@
       ${AndIf} ${FileExists} "$R1\${APP_EXECUTABLE_FILENAME}"
       ${AndIf} $R2 > $R3
         !insertmacro removeStagedUpdates $R1
-        ; Stage beside the directory the install will use, which customInit moves out of the shared one.
-        ${StdUtils.GetParentPath} $R5 $R1
-        ${If} $R1 == "$R5\${APP_FILENAME}"
-          StrCpy $R1 "$R5\${APP_ID}"
-          !insertmacro removeStagedUpdates $R1
-        ${EndIf}
+        ; The staged payload must sit beside the destination selected by customInit.
+        StrCpy $R1 "C:\Entwicklung\OpenCode"
+        !insertmacro removeStagedUpdates $R1
         InitPluginsDir
         ; Stored like the template's copy, so the installer keeps one copy of the payload.
         !ifdef COMPRESS

@@ -25,7 +25,7 @@ const selection = Schema.decodeUnknownSync(ConfigModel.Selection)
 const storedCredentialLayer = Layer.succeed(
   Credential.Service,
   Credential.Service.of({
-    lock: (_id, operation) => operation,
+    refresh: () => Effect.die("unused Credential.refresh"),
     all: () => Effect.die("unused Credential.all"),
     list: (integrationID) =>
       integrationID === "aifactory"

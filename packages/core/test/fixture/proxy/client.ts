@@ -79,7 +79,7 @@ await Effect.runPromise(
     }
 
     const plugin = yield* Plugin.Service
-    const host = yield* PluginHost.make(plugin)
+    const host = yield* PluginHost.make(plugin, "test.proxy")
     yield* process.env.FIXTURE_METHOD === "chatgpt-token-sharing"
       ? ChatGPTPlugin.effect(host)
       : OpenAIPlugin.effect(host)

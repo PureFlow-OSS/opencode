@@ -9,23 +9,35 @@ import { HttpProxy } from "../http-proxy.js"
 
 export const filesystem = makeGlobalNode({ service: FileSystem.FileSystem, layer: NodeFileSystem.layer, deps: [] })
 export const path = makeGlobalNode({ service: Path.Path, layer: NodePath.layer, deps: [] })
+// `RequestInfo | URL`, spelled out because not every runtime declares `RequestInfo` globally.
+export type Fetch = (input: Request | string | URL, init?: RequestInit) => Promise<Response>
+/**
+ * The fetch behind `httpClient`, AI SDK providers and remote MCP servers: `fetch` when given, so an embedder can route requests through
+ * e.g. a Service Binding, otherwise the `FetchHttpClient.Fetch` in scope when the graph is built.
+ */
+export const fetchLayer = (fetch?: Fetch) =>
+  Layer.effect(
+    FetchHttpClient.Fetch,
+    Effect.gen(function* () {
+      // Bun's `typeof fetch` adds `preconnect`, which nothing here calls.
+      if (fetch) return fetch as typeof globalThis.fetch
+      const current = yield* FetchHttpClient.Fetch
+      return current === globalThis.fetch ? HttpProxy.fetchAuthenticated : current
+    }),
+  )
+export const httpFetch = makeGlobalNode({ service: FetchHttpClient.Fetch, layer: fetchLayer(), deps: [] })
+// Provided per request, so a caller's context can't swap `httpFetch` for another fetch.
 export const httpClient = makeGlobalNode({
   service: HttpClient.HttpClient,
   layer: Layer.effect(
     HttpClient.HttpClient,
-    Effect.map(HttpClient.HttpClient, (client) =>
-      HttpClient.transform(client, (effect) =>
-        Effect.flatMap(FetchHttpClient.Fetch, (current) =>
-          Effect.provideService(
-            effect,
-            FetchHttpClient.Fetch,
-            current === globalThis.fetch ? HttpProxy.fetchAuthenticated : current,
-          ),
-        ),
-      ),
-    ),
-  ).pipe(Layer.provide(FetchHttpClient.layer)),
-  deps: [],
+    Effect.gen(function* () {
+      const fetch = yield* FetchHttpClient.Fetch
+      const client = yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer))
+      return HttpClient.transformResponse(client, Effect.provideService(FetchHttpClient.Fetch, fetch))
+    }),
+  ),
+  deps: [httpFetch],
 })
 
 export * as LayerNodePlatform from "./app-node-platform.js"

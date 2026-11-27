@@ -1,0 +1,62 @@
+name: Corporate Windows installer
+
+on:
+  push:
+    branches: [merge-upstream-242]
+  pull_request:
+    paths:
+      - "packages/desktop/**"
+      - "packages/gui-plugins/src/updater/**"
+      - "script/package-desktop-electron-win.ps1"
+      - "script/test-desktop-installer-win.ps1"
+      - "packages/app/e2e/windows-updater-smoke.ts"
+      - ".github/workflows/check-corporate-installer.yml"
+      - "bun.lock"
+  workflow_dispatch:
+    inputs:
+      smoke:
+        description: Exercise installation and the packaged desktop update through installer launch
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: ./.github/actions/setup-bun
+      - name: Run NSIS and packaging contracts
+        working-directory: packages/desktop
+        run: bun test script/corporate-installer.test.ts script/windows-installer.test.ts script/windows-package.test.ts
+  smoke:
+    needs: installer
+    if: github.event_name != 'workflow_dispatch' || inputs.smoke
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: ./.github/actions/setup-bun
+      - name: Build and verify the baseline installer
+        shell: pwsh
+        env:
+          OPENCODE_CHANNEL: beta
+          OPENCODE_ELECTRON_OUTPUT_DIR: dist-corporate-smoke
+        run: |
+          ./script/package-desktop-electron-win.ps1
+          ./script/test-desktop-installer-win.ps1 -Installer ./packages/desktop/dist-corporate-smoke/opencode-desktop-win-x64.exe -ProductName "OpenCode Beta"
+      - name: Check, download and launch a real update in OpenCode
+        shell: pwsh
+        env:
+          OPENCODE_CHANNEL: beta
+          OPENCODE_ELECTRON_OUTPUT_DIR: dist-corporate-update
+        run: |
+          $current = (Get-Content packages/desktop/package.json -Raw | ConvertFrom-Json).version
+          $version = [version]$current
+          $next = "{0}.{1}.{2}" -f $version.Major, $version.Minor, ($version.Build + 1)
+          $env:OPENCODE_VERSION = $next
+          ./script/package-desktop-electron-win.ps1
+          bun run ./packages/app/e2e/windows-updater-smoke.ts ./packages/desktop/dist-corporate-update $current $next

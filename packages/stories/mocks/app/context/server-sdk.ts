@@ -1,3 +1,4 @@
+import { useServer } from "./server-current.tsx"
 import { createStore, unwrap } from "solid-js/store"
 import { ServerScope } from "@/runtime/server/scope"
 
@@ -60,6 +61,7 @@ const client = {
       }),
       callback: async (input: { method?: number }) => {
         if (input.method === 0) return new Promise<never>(() => {})
+
         return { data: undefined }
       },
     },
@@ -190,19 +192,29 @@ const api = {
   },
 }
 
+const noopStream = {
+  on: () => () => undefined,
+  listen: () => () => undefined,
+}
+
+export const mcpStorySDK = {
+  server: { type: "http" as const, http: { url: "http://storybook.local" } },
+  scope: ServerScope.local,
+  url: "http://storybook.local",
+  http: { url: "http://storybook.local" },
+  api,
+  client,
+  connection: {
+    status: () => "connected",
+    attempt: () => 0,
+    error: () => undefined,
+  },
+  event: {
+    on: () => () => {},
+  },
+}
+
 export function useServerSDK() {
-  return {
-    scope: ServerScope.local,
-    url: "http://storybook.local",
-    api,
-    client,
-    connection: {
-      status: () => "connected",
-      attempt: () => 0,
-      error: () => undefined,
-    },
-    event: {
-      on: () => () => {},
-    },
-  }
+  const server = useServer()
+  return "sdk" in server.ctx ? server.ctx.sdk : mcpStorySDK
 }

@@ -1,97 +1,75 @@
-import { Show, createMemo, type JSX } from "solid-js"
-import { Button } from "@opencode/ui/button"
-import { Switch } from "@opencode/ui/switch"
-import { Loader } from "@opencode/ui/loader"
+import { Show } from "solid-js"
 import { usePlugin } from "@opencode/plugin/gui"
-import { updaterAction } from "./action"
-import type { UpdaterState } from "@opencode/plugin/gui/updater"
 import type definition from "./index"
+import type en from "./i18n/en"
+import type { UpdaterState } from "@opencode/plugin/gui/updater"
 import { progressDescription, progressLabel } from "./progress"
 
-export default function UpdatesSection(props: { state: () => UpdaterState | undefined; run: () => void }) {
-  const ctx = usePlugin<typeof definition>()
-  const releaseNotes = ctx.stores.releaseNotes
-  const action = createMemo(() => updaterAction(props.state()))
-
-  const downloading = createMemo(() => {
-    const state = props.state()
-
-    return state?.status === "downloading" ? state : undefined
-  })
-
-  const checkDescription = createMemo(() => {
-    const state = props.state()
-
-    if (!state) return ctx.t("check.unavailable")
-
-    if (state.status === "disabled") return ctx.t("check.disabled")
-
-    return progressDescription(ctx, state) ?? ctx.t("check.description")
-  })
-
-  return (
-    <div class="settings-section">
-      <h3 class="settings-section-title">{ctx.t("section.title")}</h3>
-
-      <div data-component="settings-list">
-        <Row title={ctx.t("releaseNotes.title")} description={ctx.t("releaseNotes.description")}>
-          <div data-action="settings-release-notes">
-            <Switch
-              checked={releaseNotes.value.enabled}
-              onChange={(checked) =>
-                releaseNotes.update((draft) => {
-                  draft.enabled = checked
-                })
-              }
-            />
-          </div>
-        </Row>
-
-        <Row title={ctx.t("check.title")} description={checkDescription()}>
-          <Button
-            data-action="settings-check-updates"
-            size="normal"
-            variant="neutral"
-            disabled={!action().run}
-            aria-busy={action().busy ?? false}
-            onClick={() => props.run()}
-          >
-            <Show when={action().busy}>
-              <Loader class="size-3.5" />
-            </Show>
-            {progressLabel(ctx, props.state())}
-          </Button>
-        </Row>
-        <Show when={downloading()}>
-          {(state) => (
-            <div class="px-5 pb-4" data-slot="update-download-progress" role="status" aria-live="polite">
-              <div
-                class="h-1.5 w-full overflow-hidden rounded-full bg-v2-background-bg-deep"
-                role="progressbar"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={state().progress?.percent}
-                aria-label={ctx.t("action.downloading")}
-              >
-                <div class="h-full bg-v2-icon-icon-accent" style={{ width: `${state().progress?.percent ?? 0}%` }} />
-              </div>
-            </div>
-          )}
-        </Show>
-      </div>
-    </div>
-  )
+/** The one update action the row offers: its label, a description replacing the row's own, and whether it runs now. */
+export type UpdatesAction = {
+  readonly label: keyof typeof en
+  readonly description?: keyof typeof en
+  readonly run?: string
 }
 
-// The host's settings row markup; its stylesheet is loaded with the settings screen.
-function Row(props: { title: string; description: string; children: JSX.Element }) {
+export default function UpdatesSection(props: {
+  action: () => UpdatesAction
+  run: () => void
+  state?: () => UpdaterState | undefined
+  /** Web only: drop the saved copy of the app and load the server's build. */
+  reset?: () => void
+}) {
+  const ctx = usePlugin<typeof definition>()
+  const ui = ctx.ui
+  const releaseNotes = ctx.stores.releaseNotes
+  const downloading = () => {
+    const state = props.state?.()
+    return state?.status === "downloading" ? state : undefined
+  }
+
   return (
-    <div data-component="settings-row">
-      <div data-slot="settings-row-copy">
-        <div data-slot="settings-row-title">{props.title}</div>
-        <div data-slot="settings-row-description">{props.description}</div>
-      </div>
-      <div data-slot="settings-row-control">{props.children}</div>
-    </div>
+    <ui.SettingsSection title={ctx.t("section.title")}>
+      <ui.SettingsRow
+        id="settings-release-notes"
+        title={ctx.t("releaseNotes.title")}
+        description={ctx.t("releaseNotes.description")}
+      >
+        <ui.Switch
+          label={ctx.t("releaseNotes.title")}
+          hideLabel
+          checked={releaseNotes.value.enabled}
+          onChange={(checked) =>
+            releaseNotes.update((draft) => {
+              draft.enabled = checked
+            })
+          }
+        />
+      </ui.SettingsRow>
+
+      <ui.SettingsRow
+        id="settings-check-updates"
+        title={ctx.t("check.title")}
+        description={progressDescription(ctx, props.state?.()) ?? ctx.t(props.action().description ?? "check.description")}
+      >
+        <ui.Button disabled={!props.action().run} onClick={() => props.run()}>
+          {downloading() ? progressLabel(ctx, downloading()) : ctx.t(props.action().label)}
+        </ui.Button>
+      </ui.SettingsRow>
+      <Show when={downloading()}>
+        {(state) => <progress max={100} value={state().progress?.percent} aria-label={ctx.t("action.downloading")} />}
+      </Show>
+
+      <Show when={props.reset}>
+        {(reset) => (
+          <ui.SettingsRow
+            id="settings-reload-from-server"
+            title={ctx.t("web.reset.title")}
+            description={ctx.t("web.reset.description")}
+          >
+            <ui.Button onClick={() => reset()()}>{ctx.t("web.reset.action")}</ui.Button>
+          </ui.SettingsRow>
+        )}
+      </Show>
+    </ui.SettingsSection>
   )
 }

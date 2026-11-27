@@ -9,7 +9,8 @@ import type { Mcp } from "@opencode/schema/mcp"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useServerSDK } from "@/runtime/server/client"
 import { useData } from "@/runtime/server/current"
-import { useMcpToggle } from "@/providers/connect/mcp"
+import { useMcpController } from "@/providers/connect/mcp"
+import { isMcpToggling } from "@/providers/connect/mcp-machine"
 import { showToast } from "@/shell/notifications/toast"
 import { SettingsList } from "@/settings/list"
 import { DialogMcpDisruption, DialogMcpForm, DialogMcpPat, renderMcpError } from "./dialogs"
@@ -33,11 +34,18 @@ export const SettingsMcp: Component = () => {
   const dialog = useDialog()
   const serverSdk = useServerSDK()
   const data = useData()
-  const toggle = useMcpToggle()
   let dialogID = 0
 
   const connected = () => serverSdk.connection.status() === "connected"
   const directory = () => data.location.default().directory
+  const controller = useMcpController(directory)
+  const toggle = {
+    get isPending() {
+      return isMcpToggling(controller.state())
+    },
+    mutate: (input: { name: string; enabled: boolean }) =>
+      void controller.controller().toggle(input.name, input.enabled, undefined).catch(() => undefined),
+  }
   const ref = () => (directory() ? { directory: directory() } : undefined)
 
   const refresh = async () => {
