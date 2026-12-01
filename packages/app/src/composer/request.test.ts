@@ -23,6 +23,7 @@ describe("buildPromptRequest", () => {
           path: "docs/report.docx",
         },
         { type: "path", id: "excel", filename: "data.xlsx", mime: "application/octet-stream", path: "docs/data.xlsx" },
+        { type: "path", id: "mail", filename: "Budget.MSG", mime: "application/vnd.ms-outlook", path: "docs/Budget.MSG" },
         { type: "path", id: "binary", filename: "archive.zip", mime: "application/zip", path: "archive.zip" },
       ],
       context: [],
@@ -35,8 +36,9 @@ describe("buildPromptRequest", () => {
       { uri: "file:///repo/docs/report.pdf", mime: "application/pdf", name: "report.pdf" },
       { uri: "file:///repo/docs/report.docx", mime: "application/octet-stream", name: "report.docx" },
       { uri: "file:///repo/docs/data.xlsx", mime: "application/octet-stream", name: "data.xlsx" },
+      { uri: "file:///repo/docs/Budget.MSG", mime: "application/vnd.ms-outlook", name: "Budget.MSG" },
     ])
-    expect(result.attachments).toHaveLength(4)
+    expect(result.attachments).toHaveLength(5)
     expect(result.displayText).toBe("Inspect these documents")
   })
 

@@ -4,6 +4,8 @@ Release notes for OpenCode V2, newest first.
 
 ## Unreleased
 
+- Outlook `.msg` files can be dropped into chat or opened with `read`. Their message text and metadata are available for document search and summarization.
+
 - **Corporate Upstream 2.4.2 Integration**: Integrated upstream 2.4.2 and adapted the corporate model catalog, proxy and OAuth, document processing, file encodings, extensions and desktop updater to its interfaces. Added Windows CI checks for NSIS and packaging and a full installer smoke workflow.
 
 - **AI Factory Model Groups**: AI Factory stays first and lists all visible models, including favorites and recently used models. Shortcut sections no longer remove them from their provider group or restore hidden models.

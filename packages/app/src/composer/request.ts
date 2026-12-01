@@ -1,3 +1,4 @@
+import { isTextDocument } from "@opencode/util/document"
 import { encodeFilePath, getFilename } from "@opencode/util/path"
 import { parseSessionMention } from "@opencode/util/session-mention"
 import { serializePrompt } from "./prompt-parts"
@@ -220,7 +221,7 @@ export function buildPromptRequest(input: BuildPromptRequestInput): PromptReques
   // Materialize document attachments even when the selected model cannot read them natively:
   // the server's document tools extract their text or use the configured OCR/vision worker.
   const documents = attachments.flatMap((part) => {
-    if (!/\.(pdf|docx?|docm|xlsx?|xlsm|xlsb|pptx?|pptm|odt|ods|odp|rtf|epub)$/i.test(part.name)) return []
+    if (!/\.pdf$/i.test(part.name) && !isTextDocument(part.name)) return []
     const uri = `file://${encodeFilePath(absolute(input.sessionDirectory, part.path))}`
 
     if (used.has(uri)) return []

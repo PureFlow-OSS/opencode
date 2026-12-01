@@ -102,6 +102,27 @@ describe("extractDocument", () => {
     expect(result.pages).toEqual([])
   })
 
+  test.each([
+    ["plain", "Die Freigabe für 800 Euro liegt vor."],
+    ["html", "Bestellung & Freigabe"],
+    ["rtf", "Outlook RTF"],
+  ])("extracts Outlook messages with a %s body", async (type, body) => {
+    const bytes = await Bun.file(new URL(`../fixture/outlook-${type}.msg`, import.meta.url)).bytes()
+    const result = await extractDocument(bytes, "Budget.MSG")
+    expect(result.text).toContain(body)
+    expect(result.text).toContain("Subject: Budget Q4")
+    expect(result.text).toContain("From: Anna Beispiel <anna@example.test>")
+    expect(result.text).toContain("To: Max Beispiel <max@example.test>")
+    expect(result.text).toContain("Date: Thu, 26 Nov 2026 14:00:00 GMT")
+    expect(result.text).toContain("Attachments (filenames): kosten.xlsx")
+    expect(result.text).not.toContain("hidden_script")
+    expect(result.text).not.toContain("Example attachment")
+  })
+
+  test("rejects a file that only has an Outlook extension", async () => {
+    await expect(extractDocument(new TextEncoder().encode("not a message"), "invalid.msg")).rejects.toThrow()
+  })
+
   test("extracts real Excel documents", async () => {
     const result = await extractDocument(xlsxFixture(), "expenses.xlsx")
     expect(result.text).toContain("Expenses")

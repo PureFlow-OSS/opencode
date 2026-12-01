@@ -3,6 +3,7 @@ export * as DocumentTools from "./document.js"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { SessionRequest } from "@opencode/plugin/effect/session"
 import { ai, LanguageModel, LLMClient, Media, Message, ToolFailure, type ContentPart } from "@opencode/ai/effect"
+import { isTextDocument, outlookMessageMime } from "@opencode/util/document"
 import { Global } from "@opencode/util/global"
 import { Effect, Option, Schema } from "effect"
 import path from "node:path"
@@ -15,7 +16,6 @@ import { OpenCodeDocument } from "../../plugin/provider/aifactory.js"
 import { SessionAffinity } from "../../session/affinity.js"
 import type { Tool } from "../../tool.js"
 
-const office = /\.(docx?|docm|xlsx?|xlsm|xlsb|pptx?|pptm|odt|ods|odp|rtf|epub)$/i
 const decodePolicy = Schema.decodeUnknownOption(OpenCodeDocument)
 const cacheInput = { cache_id: Schema.optional(Schema.String) }
 const pagesInput = Schema.optional(Schema.Array(Schema.Int.check(Schema.isGreaterThan(0))))
@@ -177,7 +177,7 @@ export const Plugin = define({
           }
         }
         const supported = (mime: string, filename: string) =>
-          mime === "application/pdf" || mime.startsWith("image/") || office.test(filename)
+          mime === "application/pdf" || mime.startsWith("image/") || mime === outlookMessageMime || isTextDocument(filename)
         event.messages = yield* attempt(() =>
           Promise.all(
             event.messages.map(async (message) => {
@@ -188,7 +188,12 @@ export const Plugin = define({
                     if (source.type !== "base64" && source.type !== "bytes") return [part]
                     const bytes = source.type === "base64" ? Buffer.from(source.data, "base64") : source.data
                     const filename =
-                      part.filename ?? (part.media.mediaType === "application/pdf" ? "document.pdf" : "image")
+                      part.filename ??
+                      (part.media.mediaType === outlookMessageMime
+                        ? "message.msg"
+                        : part.media.mediaType === "application/pdf"
+                          ? "document.pdf"
+                          : "image")
                     const result = await transform(bytes, part.media.mediaType, filename).catch((error: unknown) => ({
                       native: false,
                       reference: filename,
@@ -213,7 +218,7 @@ export const Plugin = define({
                       const result = await transform(
                         Buffer.from(media.source.data, "base64"),
                         item.mime,
-                        item.name ?? "document.pdf",
+                        item.name ?? (item.mime === outlookMessageMime ? "message.msg" : "document.pdf"),
                       ).catch((error: unknown) => ({
                         native: false,
                         reference: item.name ?? "document",

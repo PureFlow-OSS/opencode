@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises"
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { NO_PROVIDER, SERVER, T0, expectPath, holdRoute, pageMessagesFrom, provider, sessionHref } from "../utils/app"
 import { mockWorkspace, openDraft, openSession } from "../utils/workspace"
@@ -1227,6 +1228,31 @@ test("shows the dropzone and attaches a dropped file", async ({ page }) => {
     ])
   await expect(page.locator('[data-component="upload-progress"]')).toHaveCount(0)
   await expect(page.locator('[data-component="composer-attachments"]')).toContainText("dropzone.txt")
+})
+
+test("stages a dropped binary Outlook message as a document attachment", async ({ page }) => {
+  const writes: Parameters<NonNullable<MockServerConfig["onFileWrite"]>>[0][] = []
+  const { editor, directory } = await openDraft(page, {
+    name: "OutlookDrop",
+    provider: NO_PROVIDER,
+    onFileWrite: (write) => void writes.push(write),
+  })
+  const bytes = await readFile(new URL("../../../core/test/fixture/outlook-plain.msg", import.meta.url))
+  const transfer = await page.evaluateHandle((bytes) => {
+    const data = new DataTransfer()
+    data.items.add(new File([Uint8Array.from(bytes)], "Budget.MSG", { type: "application/octet-stream" }))
+    return data
+  }, Array.from(bytes))
+
+  await editor.dispatchEvent("drop", { dataTransfer: transfer })
+  await expect(page.locator('[data-component="composer-attachments"]')).toContainText("Budget.MSG")
+  await expect.poll(() => writes).toEqual([
+    {
+      directory,
+      path: expect.stringMatching(/\/uploads\/[0-9a-f-]{36}\/Budget\.MSG$/),
+      body: new TextDecoder().decode(bytes),
+    },
+  ])
 })
 
 test("an attachment pasted mid-sentence leaves the text and the caret where they were", async ({ page }) => {

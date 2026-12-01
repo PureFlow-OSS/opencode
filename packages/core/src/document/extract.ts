@@ -2,6 +2,8 @@ export * as DocumentExtract from "./extract.js"
 
 // @ts-ignore Bun embeds the WASM asset when compiling the CLI.
 import anydocWasm from "@firecrawl/anydoc-wasm/anydoc_wasm_bg.wasm" with { type: "file" }
+import type { FieldsData } from "@kenjiuno/msgreader"
+import { isOutlookMessage } from "@opencode/util/document"
 import { extractPdfText } from "./pdf.js"
 
 export interface ExtractedDocument {
@@ -26,6 +28,74 @@ export async function extractDocument(bytes: Uint8Array, filename: string): Prom
     return { text: pdf.pages.map((page) => page.text).join("\n\n"), pages: pdf.pages }
   }
 
+  if (isOutlookMessage(filename)) {
+    return { text: await extractOutlookMessage(bytes), pages: [] }
+  }
+
   const { toMarkdownBytes } = await loadAnydoc()
   return { text: toMarkdownBytes(bytes), pages: [] }
+}
+
+async function extractOutlookMessage(bytes: Uint8Array) {
+  type Reader = typeof import("@kenjiuno/msgreader").default
+  const loaded: { default: Reader | { default: Reader } } = await import("@kenjiuno/msgreader")
+  // The standalone Bun executable retains the CommonJS namespace around the default export.
+  const MsgReader = typeof loaded.default === "function" ? loaded.default : loaded.default.default
+  const message = new MsgReader(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)).getFileData()
+  if (message.error || message.dataType !== "msg") throw new Error("Unable to read the Outlook message")
+  if (message.messageClass && !/^IPM\.Note(?:\.|$)/i.test(message.messageClass))
+    throw new Error("This Outlook .msg file is not an email message")
+
+  const address = (name?: string, email?: string) =>
+    name && email && name !== email ? `${name} <${email}>` : name || email
+  const recipients = message.recipients ?? []
+  const attachments = (message.attachments ?? [])
+    .filter((item) => !item.attachmentHidden)
+    .map((item) => item.fileName || item.fileNameShort || item.name)
+    .filter(Boolean)
+
+  const fields = [
+    ["Subject", message.subject],
+    ["From", address(message.senderName, message.senderSmtpAddress || message.senderEmail)],
+    ...(["to", "cc", "bcc"] as const).map((type) => [
+      { to: "To", cc: "Cc", bcc: "Bcc" }[type],
+      recipients
+        .filter((item) => (item.recipType ?? "to") === type)
+        .map((item) => address(item.name, item.smtpAddress || item.email))
+        .filter(Boolean)
+        .join(", "),
+    ]),
+    ["Date", message.clientSubmitTime || message.messageDeliveryTime],
+    ["Attachments (filenames)", attachments.join(", ")],
+  ].flatMap(([label, value]) => (value ? [`${label}: ${value.trim()}`] : []))
+
+  const body = await outlookBody(message)
+  return [fields.join("\n"), body || "(Empty message body)"].filter(Boolean).join("\n\n")
+}
+
+async function outlookBody(message: FieldsData) {
+  if (message.body?.trim()) return message.body.trim()
+
+  const html =
+    message.bodyHtml?.trim() ||
+    (message.html?.length
+      ? new TextDecoder(message.internetCodepage === 1252 ? "windows-1252" : "utf-8").decode(message.html)
+      : "")
+  if (html) {
+    const { convertHTMLToMarkdown } = await import("../tool/html-markdown.js")
+    const text = convertHTMLToMarkdown(html).trim()
+    if (text) return text
+  }
+
+  const rtf = message.compressedRtf
+  if (!rtf?.length) return ""
+  // The RTF decoder reads the compressed size from the message and expands into a JS array.
+  const header = new DataView(rtf.buffer, rtf.byteOffset, rtf.byteLength)
+  if (rtf.byteLength < 16 || header.getUint32(0, true) < 12 || header.getUint32(0, true) > rtf.byteLength - 4)
+    throw new Error("Invalid Outlook message RTF body")
+  if (rtf.byteLength > 1024 * 1024 || header.getUint32(4, true) > 5 * 1024 * 1024)
+    throw new Error("Outlook message RTF body exceeds the extraction limit")
+  const { decompressRTF } = await import("@kenjiuno/decompressrtf")
+  const { toMarkdownBytes } = await loadAnydoc()
+  return toMarkdownBytes(Uint8Array.from(decompressRTF(Array.from(rtf))), "rtf").trim()
 }

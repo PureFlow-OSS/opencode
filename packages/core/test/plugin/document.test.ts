@@ -15,7 +15,10 @@ import { DocumentCache } from "@opencode/core/document/cache"
 import { Global } from "@opencode/util/global"
 import path from "node:path"
 import { Document, Info } from "@opencode/schema/config"
-import { Effect, Schema } from "effect"
+import { DateTime, Effect, Schema } from "effect"
+import { SessionMessage } from "@opencode/core/session/message"
+import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
+import { Base64, FileAttachment } from "@opencode/schema/prompt"
 import { PluginTestLayer } from "./fixture"
 import { testEffect } from "../lib/effect"
 import { executeTool, toolIdentity } from "../lib/tool"
@@ -222,6 +225,52 @@ describe("document tools", () => {
       expect(input.requests.map((request) => request.max_tokens ?? request.max_completion_tokens)).toEqual([
         4096, 4096, 4096, 4096, 4096, 4096,
       ])
+    }),
+  )
+
+  it.effect("indexes an Outlook attachment before the model request and uses it for search and summary", () =>
+    Effect.gen(function* () {
+      const input = yield* fixture(false)
+      const context = yield* setup(input)
+      const data = yield* Effect.promise(() => Bun.file(new URL("../fixture/outlook-plain.msg", import.meta.url)).bytes())
+      const messages = toLLMMessages(
+        [
+          SessionMessage.User.make({
+            id: SessionMessage.ID.make("msg_outlook"),
+            type: "user",
+            text: "Summarize this email",
+            files: [
+              FileAttachment.make({
+                data: Base64.make(Buffer.from(data).toString("base64")),
+                mime: "application/octet-stream",
+                name: "Budget.MSG",
+                source: { type: "inline" },
+              }),
+            ],
+            time: { created: DateTime.makeUnsafe(0) },
+          }),
+        ],
+        context.model,
+      )
+
+      const event = yield* context.hooks.trigger("session", "context", {
+        sessionID: context.session.id,
+        model: context.model,
+        agent: Agent.defaultID,
+        system: [],
+        options: {},
+        tools: {},
+        messages,
+      })
+      expect(event.messages[0].content.every((part) => part.type !== "media")).toBe(true)
+      expect(JSON.stringify(event.messages)).toContain("Subject: Budget Q4")
+      expect(input.requests).toHaveLength(0)
+      const search = yield* context.run("document_search", { query: "VOLLTEXT_800" })
+      expect(search.status).toBe("completed")
+      expect(JSON.stringify(search.content)).toContain("VOLLTEXT_800")
+      const summary = yield* context.run("document_summary", {})
+      expect(summary.status).toBe("completed")
+      expect(JSON.stringify(input.requests)).toContain("kosten.xlsx")
     }),
   )
 

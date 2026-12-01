@@ -39,7 +39,7 @@ const description = (codemode: boolean) =>
         `A call returns one page, at most ${ReadToolFileSystem.MAX_READ_LINES} lines or ${ReadToolFileSystem.MAX_READ_BYTES / 1024} KB, and \`next\` is where the following page starts.`,
       ].join(" ")
     : [
-        "Read the contents of a file or directory. Supports text files, images, PDFs, Word, Excel, PowerPoint, OpenDocument, RTF, and EPUB. Office files are extracted locally as text. Use the available MCP tools to create or edit Office documents.",
+        "Read the contents of a file or directory. Supports text files, images, PDFs, Word, Excel, PowerPoint, OpenDocument, RTF, EPUB, and Outlook MSG. Office files and Outlook messages are extracted locally as text. Use the available MCP tools to create or edit Office documents.",
         "Each text line is prefixed by its 1-based line number as <line>: <content>. The prefix is for reference and is not part of the file content. Directory entries are returned one per line.",
         "Use offset and limit to read large files or directories in sections. Prefer one larger read over many small slices, and use grep to find specific content in large files.",
       ].join(" ")

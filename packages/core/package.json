@@ -110,6 +110,8 @@
     "pdfjs-dist": "6.2.108",
     "@napi-rs/canvas": "1.0.7",
     "@firecrawl/anydoc-wasm": "0.2.4",
+    "@kenjiuno/decompressrtf": "0.1.4",
+    "@kenjiuno/msgreader": "1.29.0",
     "@ai-sdk/provider": "3.0.19",
     "@effect/platform-node": "catalog:",
     "@effect/platform-node-shared": "catalog:",

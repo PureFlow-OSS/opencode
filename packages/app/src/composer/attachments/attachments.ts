@@ -1,3 +1,4 @@
+import { isOutlookMessage, outlookMessageMime } from "@opencode/util/document"
 import { onCleanup, onMount } from "solid-js"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createBlobReference } from "@/runtime/persistence/drafts"
@@ -72,7 +73,9 @@ export function createComposerAttachments(
     if (native(mime, destination.input) && file.size <= MAX_INLINE_BYTES) return addInline(file, mime, target, clipboard)
     const sourcePath = input.getPathForFile?.(file) || undefined
 
-    if (destination.local && sourcePath) return addPath(target, { filename: file.name, mime, path: sourcePath })
+    // Outlook can hand Chromium a temporary file. Stage its bytes before retaining the attachment in the draft.
+    if (destination.local && sourcePath && mime !== outlookMessageMime)
+      return addPath(target, { filename: file.name, mime, path: sourcePath })
     void stage(file, mime, target, destination)
 
     return true
@@ -318,6 +321,7 @@ const textMimes = new Set([
 // Text-like files normalize to text/plain so the chip labels them as text; every other file keeps
 // a binary type. Delivery is decided separately: native media inline, everything else by path.
 async function attachmentMime(file: File) {
+  if (isOutlookMessage(file.name)) return outlookMessageMime
   const type = file.type.split(";", 1)[0]?.trim().toLowerCase() ?? ""
 
   if (imageMimes.has(type) || type === "application/pdf") return type

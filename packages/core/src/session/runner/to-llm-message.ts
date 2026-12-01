@@ -17,6 +17,7 @@ import { SessionCompactionBackground } from "../compaction-background.js"
 import { SessionCompactionSubagents } from "../compaction-subagents.js"
 import { SessionHistory } from "../history.js"
 import { SessionRecentText } from "../recent-text.js"
+import { isOutlookMessage, isTextDocument, outlookMessageMime } from "@opencode/util/document"
 import type { FileAttachment } from "@opencode/schema/prompt"
 
 const imageMimes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
@@ -63,15 +64,20 @@ const directoryAttachment = (file: FileAttachment): TextPart => ({
 })
 
 const attachmentContent = (file: FileAttachment): Array<TextPart | MediaPart> => {
-  if (file.mime === "text/plain" && !/\.rtf$/i.test(file.name ?? "")) return [textAttachment(file)]
+  const outlook = file.mime === outlookMessageMime || isOutlookMessage(file.name ?? "")
+  if (file.mime === "text/plain" && !outlook && !/\.rtf$/i.test(file.name ?? "")) return [textAttachment(file)]
   if (file.mime === "application/x-directory") return [directoryAttachment(file)]
   if (
+    outlook ||
     imageMimes.has(file.mime) ||
     file.mime === "application/pdf" ||
-    /\.(docx?|docm|xlsx?|xlsm|xlsb|pptx?|pptm|odt|ods|odp|rtf|epub)$/i.test(file.name ?? "")
+    isTextDocument(file.name ?? "")
   ) {
     const location = attachmentLocation(file)
-    return [...(location === undefined ? [] : [Message.text(`Attached file: ${location}`)]), media(file)]
+    return [
+      ...(location === undefined ? [] : [Message.text(`Attached file: ${location}`)]),
+      media(outlook ? { ...file, mime: outlookMessageMime } : file),
+    ]
   }
   return []
 }

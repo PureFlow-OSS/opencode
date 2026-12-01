@@ -2,6 +2,7 @@ export * as ReadToolFileSystem from "./read-filesystem.js"
 
 import path from "path"
 import { pathToFileURL } from "url"
+import { isOutlookMessage, isTextDocument } from "@opencode/util/document"
 import { TextBoundary } from "@opencode/util/text-boundary"
 import { Bom } from "@opencode/util/bom"
 import { Effect, Schema } from "effect"
@@ -77,7 +78,6 @@ export type ReadError =
   | DirectoryOffsetError
   | DocumentReadError
 
-const officeFile = /\.(docx?|docm|xlsx?|xlsm|xlsb|pptx?|pptm|odt|ods|odp|rtf|epub)$/i
 
 export const PageInput = Schema.Struct({
   offset: Schema.optionalKey(Schema.Int),
@@ -144,7 +144,10 @@ export const read = Effect.fn("ReadTool.read")(function* (
   if ("type" in first) return first
 
   const media = Mime.detectMedia(first.bytes)
-  if (officeFile.test(input) && !media && (Mime.detect(first.bytes) !== "text/plain" || /\.rtf$/i.test(input))) {
+  if (
+    isOutlookMessage(input) ||
+    (isTextDocument(input) && !media && (Mime.detect(first.bytes) !== "text/plain" || /\.rtf$/i.test(input)))
+  ) {
     if (first.info.size > MAX_MEDIA_INGEST_BYTES)
       return yield* new MediaIngestLimitError({ resource, maximumBytes: MAX_MEDIA_INGEST_BYTES })
     const whole = yield* readFile(files, input, resource)

@@ -630,6 +630,20 @@ describe("ReadTool", () => {
     }),
   )
 
+  live.live("reads an Outlook .msg file as mail text", () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          fs.copyFile(new URL("./fixture/outlook-plain.msg", import.meta.url), path.join(tmp.path, "Budget.MSG")),
+        )
+        const result = yield* readReal(tmp.path, "Budget.MSG")
+        expect(result.status).toBe("completed")
+        expect(JSON.stringify(result)).toContain("Subject: Budget Q4")
+        expect(JSON.stringify(result)).toContain("VOLLTEXT_800")
+      }),
+    ),
+  )
+
   live.live("attaches real image and PDF files without their bytes in the structured output", () =>
     withTempDir((tmp) =>
       Effect.gen(function* () {
