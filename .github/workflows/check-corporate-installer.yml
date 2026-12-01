@@ -2,7 +2,7 @@ name: Corporate Windows installer
 
 on:
   push:
-    branches: [merge-upstream-242]
+    branches: [merge-upstream-242, merge-upstream-243]
   pull_request:
     paths:
       - "packages/desktop/**"

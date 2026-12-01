@@ -1,13 +1,17 @@
 import { afterEach, expect } from "bun:test"
 import { Effect, Schema } from "effect"
-import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http"
+import { HttpClient, HttpClientError } from "effect/http"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { LayerNodePlatform } from "@opencode/util/effect/app-node-platform"
 import { HttpProxy } from "@opencode/util/http-proxy"
 import { WebSearchMcp } from "../../src/plugin/websearch/mcp.js"
 import { testEffect } from "../lib/effect"
 
-const it = testEffect(LayerNode.compile(LayerNode.group([LayerNodePlatform.httpClient])))
+const it = testEffect(
+  LayerNode.compile(LayerNodePlatform.httpClient, {
+    replacements: [LayerNodePlatform.httpFetch.replace(LayerNodePlatform.fetchLayer(HttpProxy.fetchAuthenticated))],
+  }),
+)
 const windowsTest = process.platform === "win32" ? it.live : it.live.skip
 afterEach(() => HttpProxy.configure({}))
 ;[false, true].forEach((challenge) =>
@@ -66,7 +70,7 @@ afterEach(() => HttpProxy.configure({}))
             body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "web_search", arguments: { query } } },
           })),
         )
-      }).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch)),
+      }),
     30000,
   ),
 )
@@ -93,5 +97,5 @@ it.live("preserves HTTP status failures instead of hiding them behind a PowerShe
     ).pipe(Effect.flip)
     expect(HttpClientError.isHttpClientError(error)).toBe(true)
     if (HttpClientError.isHttpClientError(error)) expect(error.response?.status).toBe(429)
-  }).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch)),
+  }),
 )

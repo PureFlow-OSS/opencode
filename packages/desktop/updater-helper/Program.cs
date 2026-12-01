@@ -12,6 +12,7 @@ var logPath = options.TryGetValue("log-path", out var logPathValue)
   : Path.Combine(Path.GetTempPath(), $"opencode-installer-{Guid.NewGuid():N}.log");
 
 File.AppendAllText(logPath, $"{DateTimeOffset.Now:O} helper started{Environment.NewLine}", Encoding.UTF8);
+var silent = options.GetValueOrDefault("silent") == "true";
 var statusThread = new Thread(() =>
 {
   MessageBox.Show(
@@ -22,7 +23,8 @@ var statusThread = new Thread(() =>
   );
 });
 statusThread.SetApartmentState(ApartmentState.STA);
-statusThread.Start();
+if (!silent)
+  statusThread.Start();
 
 try
 {
@@ -99,7 +101,7 @@ try
     File.AppendAllText(logPath, $"{DateTimeOffset.Now:O} cleanup skipped{Environment.NewLine}", Encoding.UTF8);
   }
 
-  var installerArgs = new List<string> { "--updated", "--force-run" };
+  var installerArgs = new List<string> { "--updated", silent ? "/S" : "--force-run" };
   if (!string.IsNullOrWhiteSpace(packageFile))
     installerArgs.Add($"--package-file={packageFile}");
   // NSIS only treats /D as a fixed destination when it is the final argument and unquoted.
@@ -123,7 +125,7 @@ try
 catch (Exception ex)
 {
   File.AppendAllText(logPath, $"{DateTimeOffset.Now:O} helper failed {ex}{Environment.NewLine}", Encoding.UTF8);
-  MessageBox.Show(
+  if (!silent) MessageBox.Show(
     $"Der OpenCode-Updater konnte nicht gestartet werden.\n\nLogdatei:\n{logPath}\n\n{ex.Message}",
     "OpenCode Updater",
     MessageBoxButtons.OK,

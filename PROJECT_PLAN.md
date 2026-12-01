@@ -1,11 +1,11 @@
 # Projektplan und Einstieg für parallele Sessions
 
-Stand: **27.11.2026**, Branch **`merge-upstream-242`**, Basis **`41856ace15`** (`merge-upstream-225`), Upstream **`fc31a485`** (`v2.4.2`).
+Stand: **01.12.2026**, Branch **`merge-upstream-243`**, Basis **`merge-upstream-242`**, Upstream **`4e517ca498`** (`v2.4.3`).
 Dieses Dokument fasst den Corporate-Fork zusammen. Für eine Aufgabe zuerst die passende Zeile im Wegweiser lesen und nur die betroffenen Quellen prüfen. Quellcode, aktuelle Git-Diffs und paketbezogene `AGENTS.md` bleiben maßgeblich. Historische Testergebnisse sind keine Zusage für spätere Änderungen.
 
 ## 1. Arbeitsort zuerst klären
 
-Die 2.4.2-Integration liegt separat in `C:/Users/Klaus/.codex/worktrees/merge-upstream-242/opencode`. Die älteren Einträge unten dokumentieren die bisherigen Integrations- und Auslieferungsstände.
+Die 2.4.3-Integration verwendet den Worktree `C:/Users/Klaus/.codex/worktrees/merge-upstream-242/opencode`. Der Branch enthält auch die Outlook-`.msg`-Verarbeitung. Die älteren Einträge unten dokumentieren die bisherigen Integrations- und Auslieferungsstände.
 
 **Automatisierter Installer-Test.** Der GitHub-Workflow **Corporate Windows installer** prüft NSIS und Paketierung. Bei Pushes auf den Integrationsbranch und passenden Pull Requests prüft ein frischer Windows-Runner außerdem die stille Installation unter `C:/Entwicklung/OpenCode`, die CLI-Version, den Benutzer-PATH und die Übernahme eines gestagten Updates. Anschließend prüft eine installierte Beta über einen lokalen Test-Feed die Versionsabfrage, den Download und das Staging eines eigenen höher versionierten Builds. Der Test löst den Neustart in der Oberfläche aus und prüft den Installerstart im Log des Update-Helfers.
 

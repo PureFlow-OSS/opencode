@@ -88,10 +88,13 @@ async function run() {
     userDataPath: app.getPath("userData"), whenReady: () => app.whenReady(),
     relaunch: () => app.relaunch(), quit: () => app.quit(),
     onQuit: (handler) => app.once("quit", (_event, code) => handler(code)),
-  }))
+  }), (installer) => {
+    console.log(JSON.stringify({ handoff: installer }))
+    return true
+  })
   client.logger = null
   client.autoDownload = false
-  client.autoInstallOnAppQuit = false
+  client.autoInstallOnAppQuit = true
   client.disableDifferentialDownload = true
   client.requestHeaders = { "X-OpenCode-AiFactory-Api-Key": "regression-key" }
   client.setFeedURL({ provider: "generic", url: ${JSON.stringify(`http://127.0.0.1:${address.port}`)} })
@@ -116,7 +119,7 @@ async function run() {
   if (paused?.updateInfo.version !== "2.1.2" || available || !upToDate) throw new Error("Paused delivery did not report up to date")
   console.log(JSON.stringify({ version: result.updateInfo.version, installer: files[0] }))
 }
-run().then(() => app.exit(0), (error) => { console.error(error); app.exit(1) })
+run().then(() => app.quit(), (error) => { console.error(error); app.exit(1) })
 `,
       )
 
@@ -153,9 +156,11 @@ run().then(() => app.exit(0), (error) => { console.error(error); app.exit(1) })
 
       expect({ code, stderr: code ? await stderr : "" }).toEqual({ code: 0, stderr: "" })
 
+      const lines = output.trim().split(/\r?\n/)
       const result = Schema.decodeUnknownSync(Schema.Struct({ version: Schema.String, installer: Schema.String }))(
-        JSON.parse(output.trim()),
+        JSON.parse(lines[0]),
       )
+      expect(lines.slice(1)).toEqual([JSON.stringify({ handoff: result.installer })])
 
       expect(result.version).toBe("2.1.3")
       expect(result.installer.startsWith(path.join(directory, "custom-cache"))).toBe(true)

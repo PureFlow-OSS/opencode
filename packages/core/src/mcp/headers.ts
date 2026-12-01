@@ -19,8 +19,8 @@ export function withAiFactoryHeader(headers: Record<string, string> | undefined,
 }
 
 export function makeResolver(config: Config.Interface, integration: Integration.Interface) {
-  return Effect.fnUntraced(function* (serverConfig: Mcp.ServerConfig) {
-    if (serverConfig.type !== "remote" || !hasAiFactoryHeader(serverConfig.headers)) return serverConfig
+  return Effect.fnUntraced(function* (serverConfig: Mcp.RemoteConfig) {
+    if (!hasAiFactoryHeader(serverConfig.headers)) return serverConfig
     const settings = yield* (config.corporate ? config.corporate() : config.entries().pipe(Effect.map(Config.corporateSettings)))
     const active = yield* integration.connection
       .active(Integration.ID.make("aifactory"))

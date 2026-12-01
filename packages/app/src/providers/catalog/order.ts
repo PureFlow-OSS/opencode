@@ -1,4 +1,17 @@
-export const popularProviders = ["aifactory", "openai", "github-copilot"]
+// One order for every list that ranks providers: the Popular sections in Settings and the connect dialog, and
+// the model pickers.
+export const popularProviders = [
+  "aifactory",
+  "opencode-go",
+  "opencode",
+  "openai",
+  "anthropic",
+  "claude-agent",
+  "github-copilot",
+  "google",
+  "openrouter",
+  "vercel",
+]
 
 export function providerOrder(id: string) {
   const index = popularProviders.indexOf(id)

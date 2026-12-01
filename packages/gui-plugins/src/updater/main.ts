@@ -5,6 +5,7 @@ import { Effect, Exit, Schema, Scope } from "effect"
 import { builtinMainContext } from "@opencode/plugin/gui/builtin"
 import { MenubarItem, type MainContext, type Plugin } from "@opencode/plugin/gui/main"
 import { Updater } from "@opencode/plugin/gui/updater"
+import { UpdaterPreferences } from "./contract"
 import { logContext } from "./log"
 import { make } from "./machine"
 
@@ -29,6 +30,14 @@ const setup: Plugin.MainSetup = async (ctx) => {
     from: { settings: "ready", file: "opencode.updater" },
   })
 
+  // Opt-in preference: install a downloaded update automatically when the app quits.
+  const installOnQuit = ctx.storage.store("installOnQuit", {
+    schema: Schema.Boolean,
+    initial: false,
+  })
+
+  const publishPreferences = { changed: () => {} }
+
   // electron-updater loads only in packaged builds with a feed, after the first window is up.
   const platform = enabled
     ? await import("./platform").then((module) =>
@@ -38,6 +47,8 @@ const setup: Plugin.MainSetup = async (ctx) => {
             currentVersion: build.version,
             corporateSettings: () => corporateSettings(ctx),
             apiKey: () => apiKey(ctx),
+            installOnQuit: installOnQuit.value,
+            onQuitPendingChanged: () => publishPreferences.changed(),
           }),
         ),
       )
@@ -47,6 +58,20 @@ const setup: Plugin.MainSetup = async (ctx) => {
   const scope = Scope.makeUnsafe()
   ctx.onCleanup(() => runPromise(Scope.close(scope, Exit.void)))
   const publish = { changed: () => {} }
+
+  const preferences = ctx.provide(UpdaterPreferences, {
+    state: () => ({
+      installOnQuit: installOnQuit.value,
+      pendingQuitInstall: platform?.isPendingQuitInstall() ?? false,
+    }),
+    setInstallOnQuit: (value) => {
+      installOnQuit.set(value)
+      platform?.setInstallOnQuit(value)
+      preferences.changed()
+    },
+  })
+
+  publishPreferences.changed = () => preferences.changed()
 
   const updater = await runPromise(
     make({

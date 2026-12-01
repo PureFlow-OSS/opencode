@@ -1,5 +1,7 @@
+import { showToast } from "@opencode/ui/toast"
 import { Show } from "solid-js"
 import { usePlugin } from "@opencode/plugin/gui"
+import { UpdaterPreferences } from "./contract"
 import type definition from "./index"
 import type en from "./i18n/en"
 import type { UpdaterState } from "@opencode/plugin/gui/updater"
@@ -14,6 +16,8 @@ export type UpdatesAction = {
 
 export default function UpdatesSection(props: {
   action: () => UpdatesAction
+  /** Desktop only: true when this build cannot self-update (for example, managed by a package manager). */
+  updaterDisabled?: () => boolean
   run: () => void
   state?: () => UpdaterState | undefined
   /** Web only: drop the saved copy of the app and load the server's build. */
@@ -26,6 +30,7 @@ export default function UpdatesSection(props: {
     const state = props.state?.()
     return state?.status === "downloading" ? state : undefined
   }
+  const preferences = ctx.desktop ? ctx.main(UpdaterPreferences) : undefined
 
   return (
     <ui.SettingsSection title={ctx.t("section.title")}>
@@ -45,6 +50,41 @@ export default function UpdatesSection(props: {
           }
         />
       </ui.SettingsRow>
+
+      <Show when={preferences}>
+        {(client) => (
+          <ui.SettingsRow
+            id="settings-install-on-quit"
+            title={ctx.t("installOnQuit.title")}
+            description={ctx.t(
+              !props.updaterDisabled?.() &&
+                !client().state()?.installOnQuit &&
+                client().state()?.pendingQuitInstall
+                ? "installOnQuit.pendingMac"
+                : "installOnQuit.description",
+            )}
+          >
+            <ui.Switch
+              label={ctx.t("installOnQuit.title")}
+              hideLabel
+              disabled={client().state() === undefined || Boolean(props.updaterDisabled?.())}
+              checked={props.updaterDisabled?.() ? false : (client().state()?.installOnQuit ?? false)}
+              onChange={(checked) =>
+                void client()
+                  .setInstallOnQuit(checked)
+                  .catch((cause: unknown) => {
+                    if (ctx.signal.aborted) return
+
+                    showToast({
+                      title: ctx.t("common.requestFailed"),
+                      description: cause instanceof Error && cause.message ? cause.message : undefined,
+                    })
+                  })
+              }
+            />
+          </ui.SettingsRow>
+        )}
+      </Show>
 
       <ui.SettingsRow
         id="settings-check-updates"

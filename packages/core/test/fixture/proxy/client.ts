@@ -1,9 +1,10 @@
 import { expect } from "bun:test"
-import { Effect, Exit, Logger, Schedule } from "effect"
+import { Effect, Exit, Logger, Result, Schedule } from "effect"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { HttpProxy } from "@opencode/util/http-proxy"
 import { Credential } from "@opencode/core/credential"
 import { Integration } from "@opencode/core/integration"
+import { McpTarget } from "@opencode/core/mcp/target"
 import { McpOAuth } from "@opencode/core/mcp/oauth"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
@@ -34,9 +35,8 @@ await Effect.runPromise(
       expect(entries[0]?.annotations).toMatchObject({
         server: "rejected-proxy-fixture",
         origin: "https://mcp.hubspot.com",
-        proxyOrigin: new URL(process.env.FIXTURE_PROXY!).origin,
-        proxyCredentials: true,
-        runtime: `bun/${process.versions.bun}`,
+        method: "GET",
+        use_http_proxy: true,
       })
       expect(JSON.stringify(entries)).not.toContain("proxy%40user")
       expect(JSON.stringify(entries)).not.toContain("proxy@user")
@@ -52,12 +52,12 @@ await Effect.runPromise(
       }
       const discovery = yield* Effect.promise(() =>
         McpOAuth.configuredDiscovery({
-          config: new ConfigMCP.Remote({
+          target: Result.getOrThrow(McpTarget.remote("hubspot", new ConfigMCP.Remote({
             type: "remote",
             url: "https://mcp.hubspot.com/mcp",
             use_http_proxy: true,
             oauth: { auth_server_metadata_url: "https://oauth.hubspot.com/metadata" },
-          }),
+          }))),
           fetchFn: send,
         }),
       )
