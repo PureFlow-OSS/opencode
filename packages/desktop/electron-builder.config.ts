@@ -77,7 +77,10 @@ async function signWindows(configuration: { path: string }) {
 // Preview channels trade slightly larger packages for substantially faster compression.
 const previewCompressionFpm = (target: "deb" | "rpm") => [`--${target}-compression-level`, "1"]
 
+const externalBuild = () => process.env.OPENCODE_EXTERNAL_BUILD === "1"
+
 function resolveChannel() {
+  if (externalBuild()) return "prod"
   const raw = process.env.OPENCODE_CHANNEL
 
   if (raw === "dev" || raw === "beta" || raw === "prod") return raw
@@ -112,7 +115,7 @@ const getBase = (appId: string): Configuration => {
   const desktopName = `${appId}.desktop`
 
   return {
-    artifactName: "opencode-desktop-${os}-${arch}.${ext}",
+    artifactName: externalBuild() ? "opencode-external-${os}-${arch}.${ext}" : "opencode-desktop-${os}-${arch}.${ext}",
     directories: {
       output: process.env.OPENCODE_ELECTRON_OUTPUT_DIR?.trim() || "dist",
       buildResources: "resources",
@@ -123,9 +126,11 @@ const getBase = (appId: string): Configuration => {
     // https://developer.gnome.org/documentation/guidelines/maintainer/integrating.html
     // https://www.electron.build/docs/linux/
     // Release builds take their version from OPENCODE_VERSION instead of rewriting package.json.
-    extraMetadata: process.env.OPENCODE_VERSION
-      ? { desktopName, version: process.env.OPENCODE_VERSION }
-      : { desktopName },
+    extraMetadata: {
+      desktopName,
+      ...(externalBuild() ? { name: "opencode-external" } : {}),
+      ...(process.env.OPENCODE_VERSION ? { version: process.env.OPENCODE_VERSION } : {}),
+    },
     files: [
       "out/**/*",
       "resources/**/*",
@@ -159,10 +164,10 @@ const getBase = (appId: string): Configuration => {
           "opencode-cli",
           "opencode-cli.exe",
           "opencode-cli.version",
-          ...(target.os === "win32" ? ["windows/cli-path.ps1", "windows/cli-path.psm1"] : []),
+          ...(target.os === "win32" && !externalBuild() ? ["windows/cli-path.ps1", "windows/cli-path.psm1"] : []),
         ],
       },
-      ...(target.os === "win32"
+      ...(target.os === "win32" && !externalBuild()
         ? [
             {
               from: "build/updater-helper/win-x64/",
@@ -266,16 +271,17 @@ const getBase = (appId: string): Configuration => {
         // The default digest list invokes the custom signer once for SHA-1 and once for
         // SHA-256; Key Vault and Trusted Signing both produce SHA-256 signatures.
         signingHashAlgorithms: ["sha256"],
+        ...(externalBuild() ? { publisherName: process.env.OPENCODE_EXTERNAL_WINDOWS_PUBLISHER?.trim() || null } : {}),
         sign: signWindows,
       },
       target: ["nsis"],
-      verifyUpdateCodeSignature: false,
+      verifyUpdateCodeSignature: externalBuild(),
     },
     nsis: {
-      include: path.join(packageDir, "resources", "windows", "installer.nsh"),
+      include: path.join(packageDir, "resources", "windows", externalBuild() ? "installer-external.nsh" : "installer.nsh"),
       oneClick: false,
-      allowToChangeInstallationDirectory: false,
-      perMachine: false,
+      allowToChangeInstallationDirectory: externalBuild(),
+      perMachine: externalBuild(),
       installerIcon: `resources/icons/icon.ico`,
       installerHeaderIcon: `resources/icons/icon.ico`,
     },
@@ -301,7 +307,7 @@ const getBase = (appId: string): Configuration => {
 
 export function getConfig() {
   const channel = resolveChannel()
-  const appId = APP_IDS[channel]
+  const appId = externalBuild() ? "ai.opencode.desktop.external" : APP_IDS[channel]
   const base = getBase(appId)
 
   switch (channel) {
@@ -346,7 +352,7 @@ export function getConfig() {
       return {
         ...base,
         appId,
-        productName: "OpenCode",
+        productName: externalBuild() ? "OpenCode External" : "OpenCode",
         protocols: { name: "OpenCode", schemes: ["opencode"] },
         // An Icon Composer package compiles to Assets.car, which macOS 26 and later draw the app icon from
         // (Dock, Finder, system dialogs and the system icon styles). Older macOS keeps using the ICNS.
@@ -355,7 +361,9 @@ export function getConfig() {
         dmg: { icon: "resources/icons/icon.icns" },
         publish: {
           provider: "generic",
-          url: "https://opencode.ai/update/api/latest/desktop/opencode/",
+          url: externalBuild()
+            ? "https://opencode.aifactory.at/opencode/feed"
+            : "https://opencode.ai/update/api/latest/desktop/opencode/",
           channel: "latest",
         },
         deb: { fpm: [metainfoFpm(appId), legacyDesktopEntryFpm] },

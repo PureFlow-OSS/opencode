@@ -344,7 +344,9 @@ export const SettingsExtensions: Component<{
           </Tabs.Content>
 
           <Tabs.Content value="plugins">
-            <SettingsPluginStore onChanged={() => plugins.invalidate()} />
+            <Show when={!import.meta.env.VITE_OPENCODE_EXTERNAL_BUILD}>
+              <SettingsPluginStore onChanged={() => plugins.invalidate()} />
+            </Show>
             <For each={(pluginList() ?? []).filter((plugin) => plugin.source.type !== "builtin" && plugin.state.status === "failed")}>
               {(plugin) => (
                 <div class="settings-extension-row">

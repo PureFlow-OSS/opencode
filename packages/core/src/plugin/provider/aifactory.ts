@@ -17,7 +17,7 @@ import { Duration, Effect, Option, Schema, Semaphore, Stream } from "effect"
 
 const integrationID = Integration.ID.make("aifactory")
 const providerID = Provider.ID.make("aifactory")
-const defaultBaseURL = "https://proxy.aifactory.at/v1"
+const defaultBaseURL = "https://proxy-int.aifactory.at/v1"
 const fallbackBaseURL = "http://10.53.7.23/v1"
 const discoveryTimeout = Duration.toMillis("5 seconds")
 const hiddenDefaults = ["*embedding*", "all-proxy-models", "all-team-models"]
@@ -195,6 +195,7 @@ export const AiFactoryPlugin = define({
 })
 
 function configuredBaseURL(settings: Config.Corporate) {
+  if (HttpProxy.externalBuild) return HttpProxy.externalGateway
   const provider = record(record(settings.providers).aifactory)
   const configured = record(provider.settings ?? provider.options).baseURL
   const host =

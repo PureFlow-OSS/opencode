@@ -2,6 +2,7 @@ import { access, unlink } from "node:fs/promises"
 import http from "node:http"
 import { getCACertificates, setDefaultCACertificates } from "node:tls"
 import { app, shell } from "electron"
+import { HttpProxy } from "@opencode/util/http-proxy"
 import { Effect, Path } from "effect"
 import { APP_USER_MODEL_ID } from "../constants"
 import { isCollidingDevShortcut } from "../identity"
@@ -48,7 +49,7 @@ export const preferApplicationEnvironment = Effect.gen(function* () {
   const shell = process.platform === "win32" ? null : getUserShell()
   const shellEnv = shell ? yield* loadShellEnv(shell) : null
   yield* Effect.sync(() => {
-    if (!shellEnv?.XDG_STATE_HOME && !process.env.OPENCODE_DESKTOP_TEST_ROOT) delete process.env.XDG_STATE_HOME
+    if (!HttpProxy.externalBuild && !shellEnv?.XDG_STATE_HOME && !process.env.OPENCODE_DESKTOP_TEST_ROOT) delete process.env.XDG_STATE_HOME
     Object.assign(process.env, {
       ...shellEnv,
       OPENCODE_EXPERIMENTAL_ICON_DISCOVERY: "true",
@@ -120,6 +121,7 @@ const removeCollidingDevShortcut = Effect.gen(function* () {
 })
 
 export const loadProxyEnvironment = Effect.gen(function* () {
+  if (HttpProxy.externalBuild) return
   yield* Effect.try(() => {
     ensureLoopbackNoProxy()
     // SAFETY: Electron 41.2 ships a Node with http.setGlobalProxyFromEnv, which the current @types/node lacks.

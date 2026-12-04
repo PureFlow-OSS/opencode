@@ -11,6 +11,7 @@ const cache = new Map<string, { until: number; payload: Record<string, unknown> 
 const decode = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
 
 export function updateBaseUrl(config?: unknown) {
+  if (HttpProxy.externalBuild) return HttpProxy.externalUpdater
   const embedded = typeof OPENCODE_UPDATE_BASE_URL === "undefined" ? undefined : OPENCODE_UPDATE_BASE_URL
   const configured = isRecord(config) && typeof config.updater === "string" ? config.updater.trim() : undefined
   return (
@@ -74,7 +75,12 @@ export async function readProviderConfig(
   if (cached && !options?.refresh && cached.until > Date.now()) return cached.payload
   const headers = new Headers(init.headers)
   headers.set("X-OpenCode-Config-Capabilities", "agent-compaction-defaults-v1")
-  const payload = await fetchFn(url, { ...init, headers, signal: AbortSignal.timeout(3000) })
+  const payload = await fetchFn(url, {
+    ...init,
+    headers,
+    signal: AbortSignal.timeout(3000),
+    ...(HttpProxy.externalBuild ? { redirect: "error" } : {}),
+  })
     .then(async (response) => (response.ok ? providerConfigPayload(await response.json()) : undefined))
     .catch(() => undefined)
   if (payload === undefined) return cached?.payload ?? {}

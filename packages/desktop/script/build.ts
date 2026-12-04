@@ -16,7 +16,8 @@ const channel = resolveChannel()
 
 process.chdir(dir)
 
-if (process.platform === "win32") await $`bun ./script/build-updater-helper.ts`
+if (process.platform === "win32" && process.env.OPENCODE_EXTERNAL_BUILD !== "1")
+  await $`bun ./script/build-updater-helper.ts`
 
 await $`bun ./script/copy-icons.ts ${channel}`
 

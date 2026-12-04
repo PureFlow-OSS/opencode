@@ -47,7 +47,8 @@ export async function packageCorporateRelease(options: {
   readonly releaseNotes?: string
 }) {
   const output = path.resolve(options.output)
-  const files = await releaseFiles(options.assets, output)
+  const externalBuild = process.env.OPENCODE_EXTERNAL_BUILD === "1"
+  const files = await releaseFiles(options.assets, output, externalBuild)
 
   const directory = options.metadata
 
@@ -80,6 +81,7 @@ export async function packageCorporateRelease(options: {
 
   for (const file of files) await zip.add(path.basename(file), new BlobReader(Bun.file(file)))
   await zip.add("changelog.md", new TextReader(changelog))
+  if (externalBuild) await zip.add("opencode-external-release", new TextReader("external\n"))
 
   const temporary = output + "." + randomUUID() + ".tmp"
 
@@ -88,7 +90,7 @@ export async function packageCorporateRelease(options: {
     const verify = new ZipReader(new BlobReader(Bun.file(temporary)))
     const entries = await verify.getEntries().finally(() => verify.close())
 
-    if (entries.length !== files.length + metadata.length + 1)
+    if (entries.length !== files.length + metadata.length + 1 + Number(externalBuild))
       throw new Error("Corporate release ZIP entry count does not match")
     // Replace the previous upload only after the new archive is complete and readable.
     await rename(temporary, output)
@@ -100,7 +102,7 @@ export async function packageCorporateRelease(options: {
 
 // The new release pipeline publishes signed installers rather than split electron-builder YAML artifacts.
 async function windowsMetadata(files: readonly string[], version: string) {
-  const installers = files.filter((file) => /^opencode-desktop-win-(x64|arm64)\.exe$/.test(path.basename(file)))
+  const installers = files.filter((file) => /^opencode-(desktop|external)-win-(x64|arm64)\.exe$/.test(path.basename(file)))
 
   if (!installers.length) throw new Error("Corporate release requires Windows installers or explicit metadata")
 
@@ -132,7 +134,7 @@ async function windowsMetadata(files: readonly string[], version: string) {
   ] as const
 }
 
-async function releaseFiles(directory: string, output: string) {
+async function releaseFiles(directory: string, output: string, externalBuild: boolean) {
   const files = (
     await Array.fromAsync(
       new Bun.Glob("*.{exe,blockmap,dmg,zip,AppImage,deb,rpm,app.tar.gz}").scan({ cwd: directory, absolute: true }),
@@ -140,6 +142,7 @@ async function releaseFiles(directory: string, output: string) {
   )
     .map((file) => path.resolve(file))
     .filter((file) => file !== output)
+    .filter((file) => externalBuild ? /^opencode-external-win-(x64|arm64)\.exe(?:\.blockmap)?$/.test(path.basename(file)) : !path.basename(file).startsWith("opencode-external-"))
     .sort()
 
   if (!files.length) throw new Error("Corporate release archive contained no desktop assets")

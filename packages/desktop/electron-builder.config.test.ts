@@ -117,6 +117,18 @@ test.each([
   })
 })
 
+test("external Windows installer uses its own feed and allows a custom installation path", () => {
+  withEnvironment({ OPENCODE_EXTERNAL_BUILD: "1" }, () => {
+    const config = load("prod", "windows-x64")
+    expect(config.appId).toBe("ai.opencode.desktop.external")
+    expect(config.extraMetadata?.name).toBe("opencode-external")
+    expect(config.artifactName).toBe("opencode-external-${os}-${arch}.${ext}")
+    expect(config.publish).toMatchObject({ url: "https://opencode.aifactory.at/opencode/feed", channel: "latest" })
+    expect(config.nsis).toMatchObject({ perMachine: true, oneClick: false, allowToChangeInstallationDirectory: true })
+    expect(config.nsis?.include).toEndWith("installer-external.nsh")
+  })
+})
+
 test("legacy Linux launcher stays hidden", async () => {
   const desktop = await Bun.file(path.join(import.meta.dirname, "resources/linux/opencode-desktop.desktop")).text()
   expect(desktop).toContain("Exec=/opt/OpenCode/ai.opencode %U")
@@ -226,8 +238,8 @@ test.skipIf(process.platform !== "win32")("signing failures retain the signer's 
 
   try {
     await Bun.write(
-      path.join(dir, "AzureSignTool.cmd"),
-      "@echo off\r\necho Signing failed with error 80072EE7.\r\nexit /b 23\r\n",
+      path.join(dir, "AzureSignTool.ps1"),
+      "Write-Output 'Signing failed with error 80072EE7.'\nexit 23\n",
     )
     await Bun.write(path.join(dir, "installer.exe"), "signing test fixture")
 
@@ -240,8 +252,8 @@ test.skipIf(process.platform !== "win32")("signing failures retain the signer's 
       ],
       {
         env: {
-          ...process.env,
-          PATH: `${dir}${path.delimiter}${process.env.PATH ?? ""}`,
+          ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== "path")),
+          Path: `${dir}${path.delimiter}${process.env.PATH ?? ""}`,
           AZURE_KEYVAULT_URL: "https://signing-test.invalid",
           AZURE_KEYVAULT_CLIENT_ID: "test-client",
           AZURE_KEYVAULT_CLIENT_SECRET: "test-secret",

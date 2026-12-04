@@ -7,7 +7,12 @@ const direct: { agent?: Agent } = {}
 const configuration: { enabled?: boolean; proxy?: string; bypass?: readonly string[] } = {}
 const proxyVariables = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"]
 // The corporate gateway stays internal even before config loads or when its alias changes.
-const internalHosts = ["10.53.7.23", "ai.proxy01.ksq.at", "proxy.aifactory.at"]
+const internalHosts = ["10.53.7.23", "ai.proxy01.ksq.at", "proxy-int.aifactory.at"]
+
+declare const OPENCODE_EXTERNAL_BUILD: boolean | undefined
+export const externalBuild = typeof OPENCODE_EXTERNAL_BUILD !== "undefined" && OPENCODE_EXTERNAL_BUILD
+export const externalUpdater = "https://opencode.aifactory.at/opencode"
+export const externalGateway = "https://proxy.aifactory.at/v1"
 
 export function configure(input: {
   use_http_proxy?: boolean
@@ -15,7 +20,7 @@ export function configure(input: {
   aifactory_host?: string
   updater?: string
 }) {
-  configuration.enabled = input.use_http_proxy
+  configuration.enabled = externalBuild ? false : input.use_http_proxy
   configuration.proxy = input.http_proxy
   const host = input.aifactory_host || process.env.OPENCODE_AIFACTORY_HOST || "http://10.53.7.23/v1"
   configuration.bypass = [host, input.updater || process.env.OPENCODE_UPDATE_BASE_URL || "http://10.53.7.23/opencode"]
@@ -25,6 +30,7 @@ export function configure(input: {
 
 /** Explicit child-process environment overrides; the host environment is never mutated. */
 export function environment(): Record<string, string | undefined> {
+  if (externalBuild) return { ...Object.fromEntries(proxyVariables.map((key) => [key, undefined])), NO_PROXY: "*", no_proxy: "*" }
   if (configuration.enabled === undefined) return {}
   const bypass = [
     ...new Set(
@@ -53,7 +59,7 @@ export function environment(): Record<string, string | undefined> {
 
 export function proxyFor(input: string | URL) {
   const url = typeof input === "string" ? new URL(input) : input
-  if (configuration.enabled === false) return
+  if (externalBuild || configuration.enabled === false) return
   const hostname = url.hostname.toLowerCase()
   if (
     hostname === "localhost" ||
@@ -101,6 +107,7 @@ export const fetchDirect: typeof globalThis.fetch = Object.assign(
 /** Retry a proxy-authentication rejection through Windows authentication for model, OAuth and MCP requests. */
 export const fetchAuthenticated: typeof globalThis.fetch = Object.assign(
   async (input: Parameters<typeof globalThis.fetch>[0], init?: Parameters<typeof globalThis.fetch>[1]) => {
+    if (externalBuild) return fetchDirect(input, init)
     const proxy = proxyFor(input instanceof Request ? input.url : input.toString())
     if (process.platform !== "win32" || !process.versions.bun || !proxy) return fetch(input, init)
     const original = input instanceof Request ? new Request(input, init) : new Request(input.toString(), init)

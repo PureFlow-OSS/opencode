@@ -20,7 +20,8 @@ const unpackTimeout = 120_000
 
 const windowsInstallDirectory = "C:/Entwicklung/OpenCode"
 
-const updateClient = process.platform === "win32" ? windowsUpdateClient() : electronUpdater.autoUpdater
+const corporateWindows = process.platform === "win32" && !HttpProxy.externalBuild
+const updateClient = corporateWindows ? windowsUpdateClient() : electronUpdater.autoUpdater
 
 type WindowsInstaller = {
   current?: string
@@ -182,7 +183,7 @@ export const make = Effect.fn("Updater.platform")(function* (input: {
             const files = await downloadUpdate(updateClient, stageOptions.onProgress, (message, data) =>
               runFork(Effect.logInfo(message, data)),
             )
-            if (process.platform === "win32") {
+            if (corporateWindows) {
               if (!files[0]) throw new Error("Windows updater did not download an installer")
               windowsInstaller.current = files[0]
             }
@@ -194,7 +195,8 @@ export const make = Effect.fn("Updater.platform")(function* (input: {
         },
         catch: (error) => error,
       }).pipe(Effect.flatMap((files) => {
-        if (process.platform === "win32") stageOptions.onProgress({ phase: "unpack" })
+        if (!corporateWindows) return Effect.void
+        stageOptions.onProgress({ phase: "unpack" })
         return unpackInstaller(files)
       }))
 
@@ -259,7 +261,9 @@ export const make = Effect.fn("Updater.platform")(function* (input: {
   }
 
   const installAndRestart = Effect.suspend(() => {
-    if (process.platform === "win32") {
+    if (process.platform === "win32" && !corporateWindows)
+      return Effect.sync(() => updateClient.quitAndInstall(false, true))
+    if (corporateWindows) {
       const installer = windowsInstaller.current
       if (!installer) return Effect.fail(new Error("Windows update is not staged"))
       return Effect.tryPromise({ try: () => startWindowsHelper(installer), catch: (error) => error })

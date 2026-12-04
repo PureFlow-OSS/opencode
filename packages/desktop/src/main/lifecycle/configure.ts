@@ -4,6 +4,7 @@ import { enableCompileCache } from "node:module"
 import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import { app } from "electron"
+import { HttpProxy } from "@opencode/util/http-proxy"
 import { debugBuild, memoryLogInterval } from "@opencode/gui-plugins/debug/options"
 import { APP_ID, APP_NAME, APP_USER_MODEL_ID, CHANNEL } from "../constants"
 import { debuggingSwitches } from "../diagnostics/options"
@@ -25,7 +26,14 @@ export function configureApplication() {
 
   app.setName(APP_NAME)
   app.setAppUserModelId(APP_USER_MODEL_ID)
-  app.commandLine.appendSwitch("proxy-bypass-list", "<-loopback>")
+  if (HttpProxy.externalBuild) {
+    app.commandLine.appendSwitch("no-proxy-server")
+    for (const [key, value] of Object.entries(HttpProxy.environment())) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    delete process.env.NODE_USE_ENV_PROXY
+  } else app.commandLine.appendSwitch("proxy-bypass-list", "<-loopback>")
   const features = app.commandLine.getSwitchValue("enable-features")
   app.commandLine.appendSwitch("enable-features", features ? `${jsCallStackFeature},${features}` : jsCallStackFeature)
 
@@ -54,6 +62,14 @@ export function configureApplication() {
     "userData",
     customUserData ?? (testRoot ? path.join(testRoot, "desktop") : path.join(app.getPath("appData"), APP_ID)),
   )
+
+  if (HttpProxy.externalBuild && !testRoot) {
+    const profile = path.join(app.getPath("userData"), "cli-profile")
+    process.env.XDG_DATA_HOME = path.join(profile, "data")
+    process.env.XDG_CONFIG_HOME = path.join(profile, "config")
+    process.env.XDG_CACHE_HOME = path.join(profile, "cache")
+    process.env.XDG_STATE_HOME = path.join(profile, "state")
+  }
 
   if (customUserData) {
     app.setPath("sessionData", path.join(customUserData, "session"))

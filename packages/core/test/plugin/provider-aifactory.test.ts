@@ -49,7 +49,7 @@ describe("AiFactoryPlugin", () => {
   for (const result of ["success", "transport error", "HTTP 401"] as const) {
     it.live(`selects the default gateway after ${result}`, () =>
       Effect.gen(function* () {
-        const primary = "https://proxy.aifactory.at/v1"
+        const primary = "https://proxy-int.aifactory.at/v1"
         const fallback = "http://10.53.7.23/v1"
         const requests: string[] = []
         const config = yield* Config.Test

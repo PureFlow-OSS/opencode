@@ -1,6 +1,7 @@
 export * as BackgroundServiceEnvironment from "./background-service-environment"
 
 import { createHash } from "node:crypto"
+import { HttpProxy } from "@opencode/util/http-proxy"
 
 declare const OPENCODE_UPDATE_BASE_URL: string | undefined
 
@@ -17,6 +18,7 @@ export function serviceBuildID(buildID: string | undefined, updater: string | un
 }
 
 export function fromProcess() {
+  if (HttpProxy.externalBuild) return { OPENCODE_UPDATE_BASE_URL: HttpProxy.externalUpdater }
   return make({
     runtime: process.env.OPENCODE_UPDATE_BASE_URL,
     // SAFETY: the build replaces this string constant, while direct source tests have no binding to read.

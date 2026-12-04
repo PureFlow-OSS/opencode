@@ -335,6 +335,7 @@ export const SettingsMcp: Component = () => {
           </For>
         </SettingsList>
 
+        <Show when={!import.meta.env.VITE_OPENCODE_EXTERNAL_BUILD}>
         <div class="flex flex-col gap-3">
           <div class="flex items-center justify-between">
             <h3 class="text-13-medium">{language.t("settings.mcp.store.title")}</h3>
@@ -424,6 +425,7 @@ export const SettingsMcp: Component = () => {
             </For>
           </SettingsList>
         </div>
+        </Show>
       </div>
     </div>
   )
