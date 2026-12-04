@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - dev
+      - updater-external
     paths:
       - .github/workflows/build-updater-image.yml
       - infra/opencode-updater/**

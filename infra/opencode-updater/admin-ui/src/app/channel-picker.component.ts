@@ -1,6 +1,6 @@
 import { Component, computed, input, output } from "@angular/core"
 
-export type ChannelValue = "beta" | "ai-gilde" | "normal" | "stable"
+export type ChannelValue = "beta" | "ai-gilde" | "normal" | "external" | "stable"
 
 /**
  * Shared channel switcher with beta offered first. Hosts that support the
@@ -16,6 +16,9 @@ export type ChannelValue = "beta" | "ai-gilde" | "normal" | "stable"
         <button type="button" role="tab" [attr.aria-selected]="isAiGilde()" [class.active]="isAiGilde()" [disabled]="disabled()" (click)="select('ai-gilde')">AI Gilde</button>
       }
       <button type="button" role="tab" [attr.aria-selected]="isNormal()" [class.active]="isNormal()" [disabled]="disabled()" (click)="select('normal')">Normal channel</button>
+      @if (allowExternal()) {
+        <button type="button" role="tab" [attr.aria-selected]="channel() === 'external'" [class.active]="channel() === 'external'" [disabled]="disabled()" (click)="select('external')">Extern</button>
+      }
     </div>
   `,
   styles: `
@@ -53,15 +56,17 @@ export type ChannelValue = "beta" | "ai-gilde" | "normal" | "stable"
 export class ChannelPickerComponent {
   readonly channel = input.required<ChannelValue>()
   readonly allowAiGilde = input(false)
+  readonly allowExternal = input(false)
   readonly disabled = input(false)
-  readonly channelChange = output<"beta" | "ai-gilde" | "normal">()
+  readonly channelChange = output<"beta" | "ai-gilde" | "normal" | "external">()
 
   readonly isBeta = computed(() => this.channel() === "beta")
   readonly isAiGilde = computed(() => this.channel() === "ai-gilde")
   readonly isNormal = computed(() => this.channel() === "normal" || this.channel() === "stable")
 
-  select(value: "beta" | "ai-gilde" | "normal") {
+  select(value: "beta" | "ai-gilde" | "normal" | "external") {
     if (this.disabled()) return
+    if (value === "external" && (!this.allowExternal() || this.channel() === "external")) return
     if (value === "ai-gilde" && !this.allowAiGilde()) return
     if (value === "beta" && this.isBeta()) return
     if (value === "normal" && this.isNormal()) return

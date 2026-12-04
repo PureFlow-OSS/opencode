@@ -8,7 +8,7 @@
     <button type="button" class="secondary" (click)="add()">+ Add MCP</button>
   </header>
 
-  <app-channel-picker class="channel-picker" [channel]="channel" (channelChange)="selectChannel($event)" />
+  <app-channel-picker class="channel-picker" [allowExternal]="true" [channel]="channel" (channelChange)="selectChannel($event)" />
 
   @if (editing) {
     <form class="mcp-form" (submit)="submit($event)">
@@ -30,7 +30,7 @@
         </label>
         @if (draft.type === 'remote') {
           <label class="toggle full-width">
-            <input name="use_http_proxy" [(ngModel)]="draft.use_http_proxy" type="checkbox" />
+            <input name="use_http_proxy" [(ngModel)]="draft.use_http_proxy" type="checkbox" [disabled]="channel === 'external'" />
             <span><strong>Use proxy</strong><small>Use the configured proxy for this MCP and its OAuth requests. Off connects directly.</small></span>
           </label>
           <label class="full-width">

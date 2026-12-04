@@ -7,8 +7,8 @@ import { ApiService, ReleaseChannel, ReleaseChannelStatus } from "./api.service"
   standalone: true,
   template: `
     <article class="card">
-      <h2>Beta Upload</h2>
-      <p>Upload a ZIP into the beta feed. The version is read from <code>latest.yml</code> inside the archive.</p>
+      <h2>Release upload</h2>
+      <p>Publish a build ZIP to the selected feed. The version is read from <code>latest.yml</code> inside the archive.</p>
       <div class="status-row">
         @for (channel of channels(); track channel.channel) {
           <section class="status-box">
@@ -20,18 +20,25 @@ import { ApiService, ReleaseChannel, ReleaseChannelStatus } from "./api.service"
       </div>
       <form class="form" (submit)="submit($event)">
         <label>
+          Release channel
+          <select name="channel" [disabled]="uploading()">
+            <option value="beta">Beta</option>
+            <option value="external">External (customer build)</option>
+          </select>
+        </label>
+        <label>
           ZIP file
           <input name="archive" type="file" accept=".zip,application/zip" [disabled]="uploading()" />
         </label>
         <label>
           Notes
-          <textarea name="notes" rows="4" placeholder="Describe what this beta build changes" [disabled]="uploading()"></textarea>
+          <textarea name="notes" rows="4" placeholder="Describe what this build changes" [disabled]="uploading()"></textarea>
         </label>
         <button type="submit" [disabled]="uploading()">
           @if (uploading()) {
             Publishing…
           } @else {
-            Publish beta
+            Publish release
           }
         </button>
       </form>
@@ -56,7 +63,7 @@ export class UploadPanelComponent {
     queryFn: () => this.api.listReleaseStatus(),
   }))
   readonly uploadMutation = injectMutation(() => ({
-    mutationFn: (payload: { archive: File; notes?: string }) => this.api.uploadRelease(payload),
+    mutationFn: (payload: { archive: File; notes?: string; channel: "beta" | "external" }) => this.api.uploadRelease(payload),
   }))
   readonly statusText = signal("")
   readonly statusError = signal("")
@@ -84,6 +91,7 @@ export class UploadPanelComponent {
   channelLabel(channel: ReleaseChannel) {
     if (channel === "ai-gilde") return "AI-Gilde"
     if (channel === "beta") return "Beta"
+    if (channel === "external") return "External"
     return "Normal"
   }
 
@@ -98,14 +106,15 @@ export class UploadPanelComponent {
     const archive = form.elements.namedItem("archive") as HTMLInputElement
     const file = archive.files?.[0]
     if (!file || this.uploading()) return
+    const channel = (form.elements.namedItem("channel") as HTMLSelectElement).value === "external" ? "external" : "beta"
     const notes = (form.elements.namedItem("notes") as HTMLTextAreaElement).value
     this.statusText.set("Uploading…")
     this.statusError.set("")
     void this.uploadMutation
-      .mutateAsync({ archive: file, notes })
+      .mutateAsync({ archive: file, notes, channel })
       .then(async (release) => {
         await this.queryClient.invalidateQueries({ queryKey: ["release-status"] })
-        this.statusText.set(`Uploaded ${release.version} to beta feed`)
+        this.statusText.set(`Uploaded ${release.version} to ${channel} feed`)
         form.reset()
       })
       .catch((error) => {

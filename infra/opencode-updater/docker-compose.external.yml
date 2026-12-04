@@ -1,0 +1,13 @@
+# Add to the server's existing Compose deployment. Keep the existing internal and admin routes.
+services:
+  opencode-updater:
+    environment:
+      UpdaterInternalLiteLLMBaseUrl: ${OPENCODE_INTERNAL_LITELLM_URL:-https://proxy-int.aifactory.at}
+      UpdaterExternal__Enabled: "true"
+      UpdaterExternal__TeamId: ${OPENCODE_EXTERNAL_LITELLM_TEAM_ID:-}
+      UpdaterExternal__LiteLLM__BaseUrl: https://proxy.aifactory.at
+      UpdaterExternal__LiteLLM__ApiKey: ${OPENCODE_EXTERNAL_LITELLM_CATALOG_KEY:-}
+    labels:
+      caddy_1: opencode.aifactory.at
+      caddy_1.reverse_proxy: "{{upstreams 8080}}"
+      caddy_1.reverse_proxy.header_up: Host opencode.aifactory.at

@@ -17,6 +17,17 @@ test("publishes durable staged releases without feedback and rolls back failed p
       return Response.json({ info: { username: key === "beta-key" ? "beta-user" : "gilde-user" } })
     },
   })
+  const externalGateway = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const key = request.headers.get("authorization")
+      if (key !== "Bearer customer-key" && key !== "Bearer other-team-key") return new Response(null, { status: 401 })
+      if (new URL(request.url).pathname === "/v1/models")
+        return Response.json({ data: [{ id: "customer-model", max_input_tokens: 10000 }] })
+      return Response.json({ info: { team_id: key === "Bearer customer-key" ? "customer-team" : "other-team" } })
+    },
+  })
   const reservation = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
   const base = reservation.url.origin
   reservation.stop(true)
@@ -33,7 +44,15 @@ test("publishes durable staged releases without feedback and rolls back failed p
   await seed("feed", "0.6.0")
   const settings = {
     AdminAuthentication: idp.configuration(base),
-    Updater: { Version: "0.6.0", PublicBaseUrl: base },
+    Updater: {
+      Version: "0.6.0", PublicBaseUrl: base,
+      ProviderConfig: {
+        model: "customer-model",
+        aifactory: { model_visibility: [{ pattern: "hidden", visible: false }] },
+        mcp: { private: { type: "remote", url: "http://internal.test/mcp", use_http_proxy: true } },
+      },
+    },
+    UpdaterExternal: { Enabled: true, TeamId: "customer-team", LiteLLM: { BaseUrl: externalGateway.url.origin } },
     UpdaterBeta: {
       Enabled: true,
       Users: ["beta-user"],
@@ -49,7 +68,7 @@ test("publishes durable staged releases without feedback and rolls back failed p
 param([string]$Root)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-foreach ($version in @('1.0.0','1.0.1','1.0.2')) {
+foreach ($version in @('1.0.0','1.0.1','1.0.2','2.0.0')) {
   $source = Join-Path $Root ('zip-' + $version)
   [System.IO.Directory]::CreateDirectory($source) | Out-Null
   $bytes = [System.Text.Encoding]::UTF8.GetBytes('installer-' + $version)
@@ -58,6 +77,7 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2')) {
   $yaml = "version: $version\nfiles:\n  - url: installer.exe\n    sha512: $hash\n    size: $($bytes.Length)\npath: installer.exe\nsha512: $hash\n"
   [System.IO.File]::WriteAllText((Join-Path $source 'latest.yml'), $yaml)
   if ($version -eq '1.0.2') { [System.IO.File]::Delete((Join-Path $source 'installer.exe')) }
+  if ($version -eq '2.0.0') { [System.IO.File]::WriteAllText((Join-Path $source 'opencode-external-release'), 'external') }
   [System.IO.Compression.ZipFile]::CreateFromDirectory($source, (Join-Path $Root ($version + '.zip')))
 }
 `,
@@ -108,10 +128,15 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2')) {
     }
     throw new Error("Isolated updater did not become ready")
   }
-  const upload = async (version: string) => {
+  const external = (route: string, key = "customer-key", extra: Record<string, string> = {}) =>
+    fetch(base + "/opencode" + route, {
+      headers: { Host: "opencode.aifactory.at", "X-OpenCode-AiFactory-Api-Key": key, "X-OpenCode-Version": "1.0.0", ...extra },
+      redirect: "manual",
+    })
+  const upload = async (version: string, channel = "beta") => {
     const form = new FormData()
     form.set("archive", new File([await file(`${version}.zip`).arrayBuffer()], `${version}.zip`))
-    return request("/admin/releases/upload", { method: "POST", body: form })
+    return request(`/admin/releases/upload?channel=${channel}`, { method: "POST", body: form })
   }
   try {
     await ready()
@@ -164,9 +189,10 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2')) {
     }
     expect((await request(`/admin/releases/${release.id}/promote`, { method: "POST" })).status).toBe(200)
     const promoted = await status()
-    expect(promoted.channels.map((item: { channel: string }) => item.channel)).toEqual(["beta", "ai-gilde", "normal"])
-    expect(promoted.channels.map((item: { version: string }) => item.version)).toEqual(["1.0.0", "1.0.0", "0.6.0"])
-    expect(promoted.channels.every((item: { filesAvailable: boolean }) => item.filesAvailable)).toBe(true)
+    expect(promoted.channels.map((item: { channel: string }) => item.channel)).toEqual(["beta", "ai-gilde", "normal", "external"])
+    expect(promoted.channels.map((item: { version: string }) => item.version)).toEqual(["1.0.0", "1.0.0", "0.6.0", undefined])
+    expect(promoted.channels.slice(0, 3).every((item: { filesAvailable: boolean }) => item.filesAvailable)).toBe(true)
+    expect(promoted.channels[3].filesAvailable).toBe(false)
     expect(await file(`${feed("beta")}/installer.exe`).text()).toBe("installer-1.0.0")
     const newer = await upload("1.0.1")
     expect(newer.status).toBe(200)
@@ -180,6 +206,32 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2')) {
     expect(await file(`${feed("normal")}/installer.exe`).text()).toBe("installer-1.0.0")
     expect(await file(`${feed("normal")}/beta/latest.yml`).exists()).toBe(false)
     expect(await file(`${feed("normal")}/ai-gilde/latest.yml`).exists()).toBe(false)
+    expect((await external("/admin/releases")).status).toBe(404)
+    expect(await (await external("/version")).text()).toBe("1.0.0")
+    expect((await external("/feed/installer.exe")).status).toBe(404)
+    expect((await upload("1.0.0", "external")).status).toBe(400)
+    expect((await upload("2.0.0")).status).toBe(400)
+    const publishedExternal = await upload("2.0.0", "external")
+    expect(publishedExternal.status).toBe(200)
+    expect((await publishedExternal.json()).channel).toBe("external")
+    expect(await (await external("/version")).text()).toBe("2.0.0")
+    expect(await (await external("/url")).text()).toBe("https://opencode.aifactory.at/opencode/feed")
+    expect(await (await external("/feed/installer.exe")).text()).toBe("installer-2.0.0")
+    expect((await external("/feed/installer.exe", "beta-key")).status).toBe(401)
+    expect((await external("/feed/latest.yml", "other-team-key")).status).toBe(401)
+    expect((await external("/feed/_archives/2.0.0.zip")).status).toBe(404)
+    expect(await (await external("/mcp-store.json")).json()).toEqual([])
+    expect(await (await external("/plugin-store.json")).json()).toEqual([])
+    expect((await request("/admin/provider-settings/sync-external", { method: "POST" })).status).toBe(204)
+    const config = await (await external("/provider-config.json")).json()
+    expect(config.model).toBe("customer-model")
+    expect(config.mcp).toEqual({})
+    expect(config.aifactory.model_visibility).toEqual([{ pattern: "hidden", visible: false }])
+    const cards = await (await external("/modelcards.json")).json()
+    expect(cards.aifactory.models.map((model: { model: string }) => model.model)).toEqual(["customer-model"])
+    expect((await request("/admin/releases/external/stop", { method: "POST" })).status).toBe(200)
+    expect(await (await external("/version")).text()).toBe("1.0.0")
+    expect((await external("/feed/installer.exe")).status).toBe(503)
     for (const channel of ["beta", "ai-gilde", "normal"]) {
       expect((await request(`/admin/releases/${channel}/stop`, { method: "POST" })).status).toBe(200)
       const paused = await request("/version", { headers: headers(channel) })
@@ -247,6 +299,7 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2')) {
     server.process.kill()
     await server.process.exited
     gateway.stop(true)
+    externalGateway.stop(true)
     idp.close()
     await rm(directory, { recursive: true, force: true })
   }

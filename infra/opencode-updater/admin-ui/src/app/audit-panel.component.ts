@@ -36,7 +36,7 @@ import { ApiService, ReleaseChannel, ReleaseChannelStatus } from "./api.service"
               <small>{{ channel.release.notes }}</small>
             }
             <div class="channel-actions">
-              @if (channel.channel !== 'normal') {
+              @if ((channel.channel === 'beta' || channel.channel === 'ai-gilde')) {
                 <button
                   type="button"
                   [disabled]="!canPromote(channel) || busy()"
@@ -74,7 +74,7 @@ import { ApiService, ReleaseChannel, ReleaseChannelStatus } from "./api.service"
                 }
               </button>
             </div>
-            @if (channel.channel !== 'normal' && !canPromote(channel)) {
+            @if ((channel.channel === 'beta' || channel.channel === 'ai-gilde') && !canPromote(channel)) {
               <small>{{ promotionHint(channel) }}</small>
             }
           </section>
@@ -133,6 +133,7 @@ export class AuditPanelComponent {
   channelLabel(channel: ReleaseChannel) {
     if (channel === "ai-gilde") return "AI-Gilde"
     if (channel === "beta") return "Beta"
+    if (channel === "external") return "External"
     return "Normal"
   }
 

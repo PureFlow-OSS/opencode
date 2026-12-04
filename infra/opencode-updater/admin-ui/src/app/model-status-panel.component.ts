@@ -16,7 +16,10 @@ import { ChannelPickerComponent } from "./channel-picker.component"
           <p>Änderungen werden direkt in die gewählte Konfigurationsdatei gespeichert.</p>
         </div>
         <div class="header-actions">
-          <app-channel-picker [channel]="channel()" [allowAiGilde]="true" [disabled]="!!promoting() || savingProvider()" (channelChange)="setChannel($event)" />
+          <app-channel-picker [channel]="channel()" [allowAiGilde]="true" [allowExternal]="true" [disabled]="!!promoting() || savingProvider()" (channelChange)="setChannel($event)" />
+          @if (channel() === 'external') {
+            <button type="button" class="secondary" (click)="syncPolicy()" [disabled]="savingProvider()">Vorgaben aus Normal übernehmen</button>
+          }
           <button type="button" class="secondary" (click)="syncModels()" [disabled]="syncingModels()">{{ syncingModels() ? 'Refreshing…' : 'Fetch models from LiteLLM' }}</button>
           <div class="count-pill">Models: {{ models().length }}</div>
         </div>
@@ -227,7 +230,7 @@ import { ChannelPickerComponent } from "./channel-picker.component"
 })
 export class ModelStatusPanelComponent {
   readonly api = inject(ApiService)
-  readonly channel = signal<"beta" | "ai-gilde" | "normal">("beta")
+  readonly channel = signal<"beta" | "ai-gilde" | "normal" | "external">("beta")
   readonly editing = signal<string | null>(null)
   readonly draft = signal<ModelSettings>({})
   readonly providerDraft = signal<ProviderSettings>({})
@@ -261,7 +264,7 @@ export class ModelStatusPanelComponent {
     })
   }
 
-  setChannel(channel: "beta" | "ai-gilde" | "normal") {
+  setChannel(channel: "beta" | "ai-gilde" | "normal" | "external") {
     if (this.promoting() || this.savingProvider()) return
     if (this.channel() === channel) return
     this.channel.set(channel)
@@ -289,12 +292,27 @@ export class ModelStatusPanelComponent {
     return [...entries.values()]
   }
 
+  async syncPolicy() {
+    this.savingProvider.set(true)
+    this.error.set(null)
+    this.success.set(null)
+    try {
+      await this.api.syncExternalPolicy()
+      await Promise.all([this.providerSettings.refetch(), this.modelCards.refetch()])
+      this.success.set("Modellvorgaben aus Normal übernommen.")
+    } catch (error) {
+      this.error.set(error instanceof Error ? error.message : "Modellvorgaben konnten nicht übernommen werden.")
+    } finally {
+      this.savingProvider.set(false)
+    }
+  }
+
   async syncModels() {
     this.syncingModels.set(true)
     this.error.set(null)
     this.success.set(null)
     try {
-      const result = await this.api.syncModelCards()
+      const result = await this.api.syncModelCards(this.channel())
       if (!result.synced) {
         this.error.set("Sync konnte nicht ausgeführt werden — LiteLLM ist nicht konfiguriert oder ein laufender Sync blockiert")
         return
@@ -429,7 +447,7 @@ export class ModelStatusPanelComponent {
 
   async promote(model: string) {
     const channel = this.channel()
-    if (channel === "beta") return
+    if (channel === "beta" || channel === "external") return
     this.promoting.set(model)
     this.error.set(null)
     this.success.set(null)
@@ -518,10 +536,11 @@ export class ModelStatusPanelComponent {
   }
 
   configFile() {
-    return `appsettings${this.channel() === "normal" ? "" : this.channel() === "beta" ? ".beta" : ".ai-gilde"}.json`
+    return `appsettings${this.channel() === "normal" ? "" : "." + this.channel()}.json`
   }
 
   channelLabel() {
+    if (this.channel() === "external") return "Extern"
     return this.channel() === "ai-gilde" ? "AI Gilde" : this.channel() === "normal" ? "Normal" : "Beta"
   }
 

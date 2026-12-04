@@ -43,7 +43,7 @@ type FeedbackAttachment = {
   image: boolean
 }
 
-export type ReleaseChannel = "beta" | "ai-gilde" | "normal"
+export type ReleaseChannel = "beta" | "ai-gilde" | "normal" | "external"
 
 type ModelChannel = ReleaseChannel
 
@@ -213,7 +213,7 @@ export type Testers = {
   aiGildeGroups: string[]
 }
 
-export type ClientVersions<Channel extends string = "normal" | "beta" | "ai-gilde"> = {
+export type ClientVersions<Channel extends string = ReleaseChannel> = {
   clients: { userName: string; version: string; channel: Channel; lastSeenAt: string }[]
   channels: { channel: Channel; version?: string | null; stopped: boolean }[]
 }
@@ -273,12 +273,12 @@ export class ApiService {
     return this.readJson<ReleaseStatus>(await this.request("/opencode/admin/releases/status", { cache: "no-store" }))
   }
 
-  async uploadRelease(payload: { archive: File; notes?: string }) {
+  async uploadRelease(payload: { archive: File; notes?: string; channel: "beta" | "external" }) {
     const form = new FormData()
     form.set("archive", payload.archive)
     if (payload.notes) form.set("notes", payload.notes)
     return this.readJson<ReleaseRecord>(
-      await this.request("/opencode/admin/releases/upload", { method: "POST", body: form }),
+      await this.request(`/opencode/admin/releases/upload?channel=${payload.channel}`, { method: "POST", body: form }),
     )
   }
 
@@ -393,9 +393,13 @@ export class ApiService {
     )
   }
 
-  async syncModelCards() {
+  async syncExternalPolicy() {
+    await this.request("/opencode/admin/provider-settings/sync-external", { method: "POST" })
+  }
+
+  async syncModelCards(channel: ModelChannel) {
     return this.readJson<{ synced: boolean; source?: string | null; synced_at?: string | null; count: number }>(
-      await this.request("/opencode/admin/modelcards/sync", { method: "POST" }),
+      await this.request(`/opencode/admin/modelcards/sync?channel=${channel}`, { method: "POST" }),
     )
   }
 
@@ -456,11 +460,11 @@ export class ApiService {
     )
   }
 
-  async listMcps(channel: "normal" | "beta") {
+  async listMcps(channel: "normal" | "beta" | "external") {
     return this.readJson<Record<string, McpConfig>>(await this.request(`/opencode/admin/mcp?channel=${channel}`))
   }
 
-  async saveMcp(channel: "normal" | "beta", name: string, config: McpConfig) {
+  async saveMcp(channel: "normal" | "beta" | "external", name: string, config: McpConfig) {
     return this.readJson<{ name: string; config: McpConfig }>(
       await this.request(`/opencode/admin/mcp/${encodeURIComponent(name)}?channel=${channel}`, {
         method: "PUT",
@@ -470,7 +474,7 @@ export class ApiService {
     )
   }
 
-  async deleteMcp(channel: "normal" | "beta", name: string) {
+  async deleteMcp(channel: "normal" | "beta" | "external", name: string) {
     const response = await this.request(`/opencode/admin/mcp/${encodeURIComponent(name)}?channel=${channel}`, {
       method: "DELETE",
     })

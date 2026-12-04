@@ -4,7 +4,7 @@ import { injectMutation, injectQuery } from "@tanstack/angular-query-experimenta
 import { ApiService, McpConfig } from "./api.service"
 import { ChannelPickerComponent } from "./channel-picker.component"
 
-type Channel = "normal" | "beta"
+type Channel = "normal" | "beta" | "external"
 
 type McpDraft = {
   use_http_proxy: boolean
@@ -72,8 +72,8 @@ export class McpPanelComponent {
     return Object.entries(this.mcps.data() ?? {})
   }
 
-  selectChannel(channel: "beta" | "normal") {
-    if (this.channel === channel) return
+  selectChannel(channel: Channel | "ai-gilde") {
+    if (channel === "ai-gilde" || this.channel === channel) return
     this.channel = channel
     this.cancel()
     void this.mcps.refetch()

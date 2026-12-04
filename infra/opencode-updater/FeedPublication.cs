@@ -74,7 +74,7 @@ static class FeedPublication
           File.Copy(file, Path.Combine(staging, Path.GetFileName(file)));
         foreach (var directory in Directory.EnumerateDirectories(source))
         {
-          if (Path.GetFileName(directory) is "beta" or "ai-gilde") continue;
+          if (Path.GetFileName(directory) is "beta" or "ai-gilde" or "external") continue;
           Copy(directory, Path.Combine(staging, Path.GetFileName(directory)));
         }
       }

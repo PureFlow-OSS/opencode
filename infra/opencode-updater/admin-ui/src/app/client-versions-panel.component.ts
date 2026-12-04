@@ -23,7 +23,7 @@ export class ClientVersionsPanelComponent {
   }))
   readonly search = signal("")
   readonly formatDateTime = formatDateTime
-  readonly labels = { normal: "Normal", beta: "Beta", "ai-gilde": "AI-Gilde" }
+  readonly labels = { normal: "Normal", beta: "Beta", "ai-gilde": "AI-Gilde", external: "External" }
   readonly rows = computed(() => {
     const data = this.query.data()
     const search = this.search().trim().toLowerCase()
