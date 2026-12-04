@@ -3,6 +3,7 @@ import path from "node:path"
 import { app } from "electron"
 import type { Endpoint } from "@opencode/client/service"
 import { CHANNEL } from "../constants"
+import { BackgroundServiceEnvironment } from "./background-service-environment"
 import { cliBuildID } from "./cli-build"
 import { serviceRegistrationFile } from "./service-registration"
 
@@ -12,14 +13,16 @@ import { serviceRegistrationFile } from "./service-registration"
 // moment anyone asks. The probe only looks; a service that has to be started waits for the layers,
 // which set the environment the CLI expects.
 let probe: Promise<Endpoint | undefined> | undefined
-let buildID: Promise<string> | undefined
+let buildID: Promise<string | undefined> | undefined
 
 export function startSidecarProbe() {
   if (!app.isPackaged) return
   const version = CHANNEL === "beta" ? undefined : bundledVersion()
 
   if (version === "") return
+  const updater = BackgroundServiceEnvironment.fromProcess()?.OPENCODE_UPDATE_BASE_URL
   buildID = cliBuildID(path.join(process.resourcesPath, process.platform === "win32" ? "opencode-cli.exe" : "opencode-cli"))
+    .then((id) => BackgroundServiceEnvironment.serviceBuildID(id, updater))
   probe = import("@opencode/client/service")
     .then(async ({ Service }) => Service.discover({
       version,

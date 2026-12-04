@@ -8,6 +8,7 @@ import { Global } from "@opencode/util/global"
 import { Effect, Option, Schema } from "effect"
 import path from "node:path"
 import { DocumentCache } from "../../document/cache.js"
+import { extractOutlookAttachments } from "../../document/extract.js"
 import { renderPdfPages } from "../../document/pdf.js"
 import { Model } from "../../model.js"
 import { ModelResolver } from "../../model-resolver.js"
@@ -173,7 +174,11 @@ export const Plugin = define({
           return {
             reference,
             native: false,
-            text: `${untrusted}\n${text.slice(0, textLimit)}\n${text.length > textLimit ? "[Preview truncated.] " : ""}Use document_search for facts, document_summary for complete summaries, document_ocr for scans, and vision_recall for visual details.`,
+            text: `${untrusted}\n${text.slice(0, textLimit)}\n${text.length > textLimit ? "[Preview truncated.] " : ""}Use document_search for facts, document_summary for complete summaries, document_ocr for scans, and vision_recall for visual details.${
+              mime === outlookMessageMime
+                ? " To read files embedded in this email, call document_attachments with the email's cache ID. Then use the returned attachment cache IDs with the document tools."
+                : ""
+            }`,
           }
         }
         const supported = (mime: string, filename: string) =>
@@ -254,6 +259,31 @@ export const Plugin = define({
     yield* ctx.tool
       .transform((editor) => {
         editor.add({
+          name: "document_attachments",
+          options: { codemode: false },
+          description:
+            "Extract embedded PDFs, images and Office documents from a cached Outlook .msg email. Pass the email's document cache ID as cache_id. The result lists attachment cache IDs for document_search, document_summary, document_ocr and vision_recall.",
+          input: Schema.Struct({ cache_id: Schema.String }),
+          execute: (input, context) =>
+            attempt(async () => {
+              const email = await cache.read(context.sessionID, input.cache_id)
+              if (email.mime !== outlookMessageMime) throw new Error("Select the cache ID of an Outlook .msg email")
+              const { attachments, skipped } = await extractOutlookAttachments(
+                new Uint8Array(await cache.source(context.sessionID, email.id).arrayBuffer()),
+              )
+              const listed: string[] = []
+              for (const attachment of attachments) {
+                const file = await cache.put(context.sessionID, attachment.content, attachment.filename, attachment.mime)
+                listed.push(`[Document cache: ${file.id}] ${JSON.stringify(attachment.filename)}`)
+              }
+              const content = listed.length
+                ? listed.join("\n")
+                : "No supported embedded files were found in this email."
+              const note = skipped ? `\nSkipped ${skipped} unsupported, invalid, or oversized attachment(s).` : ""
+              return { content: untrusted + "\n" + content + note }
+            }),
+        })
+        editor.add({
           name: "document_search",
           options: { codemode: false },
           description:
@@ -320,7 +350,7 @@ export const Plugin = define({
           name: "vision_recall",
           options: { codemode: false },
           description:
-            "Inspect cached PDF pages or image attachments for charts, images, layout, logos, or visual details. Pages are one-based; at most four pages per call. Omit cache_id only when the session has one document.",
+            "Inspect cached PDF pages or images for charts, layout, logos, or other visual details. If the file has no document cache reference yet, call read on the file first and wait for its result before calling vision_recall. Pass the ID from the document cache reference as cache_id. Use pages: [1] for a single image. PDF page numbers start at 1, with at most four pages per call. Omit cache_id only when exactly one document is already cached in the session.",
           input: Schema.Struct({
             ...cacheInput,
             pages: Schema.Array(Schema.Int.check(Schema.isGreaterThan(0))),

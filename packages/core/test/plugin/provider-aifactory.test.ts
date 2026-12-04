@@ -14,6 +14,7 @@ import { Document, Info } from "@opencode/schema/config"
 import { describe, expect } from "bun:test"
 import { Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
+import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
 
@@ -45,6 +46,55 @@ function eventually<A>(
 }
 
 describe("AiFactoryPlugin", () => {
+  for (const result of ["success", "transport error", "HTTP 401"] as const) {
+    it.live(`selects the default gateway after ${result}`, () =>
+      Effect.gen(function* () {
+        const primary = "https://proxy.aifactory.at/v1"
+        const fallback = "http://10.53.7.23/v1"
+        const requests: string[] = []
+        const config = yield* Config.Test
+        const providers = yield* Provider.Service
+        yield* config.setEntries([
+          new Document({
+            type: "document",
+            info: decode({
+              updater: "http://127.0.0.1:1",
+              providers: { aifactory: { settings: { apiKey: "gateway-test" } } },
+            }),
+          }),
+        ])
+        const http = HttpClient.make((request) =>
+          Effect.suspend(() => {
+            if (!request.url.endsWith("/v1/models"))
+              return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ aifactory: { models: [] } })))
+            requests.push(request.url)
+            if (request.url === primary + "/models" && result === "transport error")
+              return Effect.fail(
+                new HttpClientError.HttpClientError({
+                  reason: new HttpClientError.TransportError({
+                    request,
+                    description: "Certificate verification failed",
+                  }),
+                }),
+              )
+            const response =
+              result === "HTTP 401" ? new Response(null, { status: 401 }) : Response.json({ data: [{ id: "glm5.3" }] })
+            return Effect.succeed(HttpClientResponse.fromWeb(request, response))
+          }),
+        )
+        yield* addPlugin().pipe(Effect.provideService(HttpClient.HttpClient, http))
+
+        const baseURL = yield* providers.get(Provider.ID.make("aifactory"))
+        expect(requests).toEqual(
+          result === "transport error" ? [primary + "/models", fallback + "/models"] : [primary + "/models"],
+        )
+        expect(baseURL?.settings?.baseURL).toBe(
+          result === "HTTP 401" ? undefined : result === "transport error" ? fallback : primary,
+        )
+      }),
+    )
+  }
+
   it.effect("refreshes visibility without rediscovery or retaining the startup snapshot", () =>
     Effect.acquireUseRelease(
       Effect.sync(() => {

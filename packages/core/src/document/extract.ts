@@ -3,7 +3,10 @@ export * as DocumentExtract from "./extract.js"
 // @ts-ignore Bun embeds the WASM asset when compiling the CLI.
 import anydocWasm from "@firecrawl/anydoc-wasm/anydoc_wasm_bg.wasm" with { type: "file" }
 import type { FieldsData } from "@kenjiuno/msgreader"
-import { isOutlookMessage } from "@opencode/util/document"
+import { isOutlookMessage, isTextDocument } from "@opencode/util/document"
+import { FSUtil } from "@opencode/util/fs-util"
+import path from "node:path"
+import { Mime } from "../mime.js"
 import { extractPdfText } from "./pdf.js"
 
 export interface ExtractedDocument {
@@ -36,16 +39,50 @@ export async function extractDocument(bytes: Uint8Array, filename: string): Prom
   return { text: toMarkdownBytes(bytes), pages: [] }
 }
 
-async function extractOutlookMessage(bytes: Uint8Array) {
+async function openOutlookMessage(bytes: Uint8Array) {
   type Reader = typeof import("@kenjiuno/msgreader").default
   const loaded: { default: Reader | { default: Reader } } = await import("@kenjiuno/msgreader")
   // The standalone Bun executable retains the CommonJS namespace around the default export.
   const MsgReader = typeof loaded.default === "function" ? loaded.default : loaded.default.default
-  const message = new MsgReader(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)).getFileData()
+  const reader = new MsgReader(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength))
+  const message = reader.getFileData()
   if (message.error || message.dataType !== "msg") throw new Error("Unable to read the Outlook message")
   if (message.messageClass && !/^IPM\.Note(?:\.|$)/i.test(message.messageClass))
     throw new Error("This Outlook .msg file is not an email message")
 
+  return { reader, message }
+}
+
+export async function extractOutlookAttachments(bytes: Uint8Array) {
+  const { reader, message } = await openOutlookMessage(bytes)
+  const files = (message.attachments ?? []).filter((item) => !item.attachmentHidden)
+  let remaining = bytes.byteLength
+  const attachments = files.slice(0, 32).flatMap((item) => {
+    if (item.innerMsgContent || item.dataId === undefined || !item.contentLength || item.contentLength > remaining)
+      return []
+    const filename = path.win32.basename(item.fileName || item.fileNameShort || item.name || "")
+    if (!filename || isOutlookMessage(filename)) return []
+    const expected = FSUtil.mimeType(filename)
+    const office = isTextDocument(filename)
+    if (!office && expected !== "application/pdf" && !expected.startsWith("image/")) return []
+
+    // A corrupt attachment should not prevent the other files from being extracted.
+    try {
+      const { content } = reader.getAttachment(item)
+      if (!content.byteLength || content.byteLength > remaining) return []
+      const mime = Mime.detectMedia(content)
+      if (mime !== "application/pdf" && !mime?.startsWith("image/") && !office) return []
+      remaining -= content.byteLength
+      return [{ filename, mime: mime ?? expected, content }]
+    } catch {
+      return []
+    }
+  })
+  return { attachments, skipped: files.length - attachments.length }
+}
+
+async function extractOutlookMessage(bytes: Uint8Array) {
+  const { message } = await openOutlookMessage(bytes)
   const address = (name?: string, email?: string) =>
     name && email && name !== email ? `${name} <${email}>` : name || email
   const recipients = message.recipients ?? []

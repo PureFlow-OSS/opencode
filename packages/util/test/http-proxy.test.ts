@@ -81,7 +81,7 @@ describe("corporate HTTP proxy", () => {
         { use_http_proxy: true, http_proxy: "http://proxy.example:8080", updater: "https://updater.example" },
       ]) {
         HttpProxy.configure(config)
-        for (const host of ["10.53.7.23", "ai.proxy01.ksq.at"])
+        for (const host of ["10.53.7.23", "ai.proxy01.ksq.at", "proxy.aifactory.at"])
           expect(HttpProxy.proxyFor(`http://${host}/v1/chat/completions`)).toBeUndefined()
       }
       expect(HttpProxy.proxyFor("http://ai.proxy01.ksq.at.external.example/v1")).toBe("http://proxy.example:8080")

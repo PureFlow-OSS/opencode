@@ -69,7 +69,7 @@ export const layer = Layer.effect(
 // `ensure("initial")` (which also completes a terminal handoff), off the renderer's path.
 const probe = Effect.fn("BackgroundService.probe")(function* () {
   const setup = yield* prepare("initial")
-  const service = yield* Effect.promise(() => takeSidecarProbe(setup.cli.buildID))
+  const service = yield* Effect.promise(() => takeSidecarProbe(setup.buildID))
 
   if (!service) return undefined
 
@@ -84,8 +84,8 @@ const ensure = Effect.fn("BackgroundService.ensure")(function* (mode: Background
     setup.client.Service.ensure({
       file: setup.file,
       version,
-      buildID: mode === "initial" ? setup.cli.buildID : undefined,
-      env: { ...BackgroundServiceEnvironment.fromProcess(), OPENCODE_SERVICE_BUILD_ID: setup.cli.buildID ?? "" },
+      buildID: mode === "initial" ? setup.buildID : undefined,
+      env: { ...setup.env, OPENCODE_SERVICE_BUILD_ID: setup.buildID ?? "" },
       // A fixed port makes a second contender fail to bind and back off; port 0 never collides, so two
       // services could boot against the same database.
       command: [
@@ -146,7 +146,10 @@ const prepare = Effect.fn("BackgroundService.prepare")(function* (mode: Backgrou
 
   const file = serviceFile(reuse)
 
-  return { cli, client, file, isolated, version }
+  const env = BackgroundServiceEnvironment.fromProcess()
+  const buildID = BackgroundServiceEnvironment.serviceBuildID(cli.buildID, env?.OPENCODE_UPDATE_BASE_URL)
+
+  return { cli, client, file, isolated, version, env, buildID }
 })
 
 function serviceFile(reuse: boolean) {

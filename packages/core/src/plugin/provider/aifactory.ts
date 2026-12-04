@@ -13,11 +13,12 @@ import { Provider } from "../../provider.js"
 import { Variant } from "../../variant.js"
 import { Event } from "@opencode/schema/config"
 import { HttpProxy } from "@opencode/util/http-proxy"
-import { Duration, Effect, Schema, Semaphore, Stream } from "effect"
+import { Duration, Effect, Option, Schema, Semaphore, Stream } from "effect"
 
 const integrationID = Integration.ID.make("aifactory")
 const providerID = Provider.ID.make("aifactory")
-const defaultBaseURL = "http://10.53.7.23/v1"
+const defaultBaseURL = "https://proxy.aifactory.at/v1"
+const fallbackBaseURL = "http://10.53.7.23/v1"
 const discoveryTimeout = Duration.toMillis("5 seconds")
 const hiddenDefaults = ["*embedding*", "all-proxy-models", "all-team-models"]
 const noModels: readonly never[] = []
@@ -71,7 +72,7 @@ export const AiFactoryPlugin = define({
       })
       const nextToken =
         new Headers(init.headers).get(ConfigManaged.PROVIDER_CONFIG_AIFACTORY_API_KEY_HEADER)?.trim() ?? ""
-      const nextBaseURL = aiFactoryBaseURL(settings)
+      const configured = configuredBaseURL(settings)
       const nextConnectionID = active?.type === "credential" ? active.id : active ? active.type : ""
       const providerConfig = nextToken
         ? yield* Effect.promise(() =>
@@ -83,9 +84,20 @@ export const AiFactoryPlugin = define({
             ),
           )
         : {}
-      const reuse = policyOnly && nextToken === token && nextBaseURL === baseURL && nextConnectionID === connectionID
-      const ids = reuse ? discovered : nextToken ? yield* discover(http, nextToken, nextBaseURL) : noModels
-      const cards = reuse ? prices : nextToken ? yield* modelCards(http, nextToken, settings) : []
+      const sameConnection = policyOnly && nextToken === token && nextConnectionID === connectionID
+      const discovery = !nextToken
+        ? { endpoint: configured ?? defaultBaseURL, ids: noModels }
+        : sameConnection && configured === baseURL
+          ? { endpoint: baseURL, ids: discovered }
+          : yield* discoverGateway(http, nextToken, configured)
+      const nextBaseURL = discovery.endpoint
+      const ids = discovery.ids
+      const cards =
+        sameConnection && nextBaseURL === baseURL
+          ? prices
+          : nextToken
+            ? yield* modelCards(http, nextToken, settings)
+            : []
       const fallback = cards.flatMap((card) => (card.model?.trim() ? [card.model.trim()] : []))
       const allEntries = yield* config.entries()
       // Config.entries also contains the remote snapshot loaded at startup. It must not resurrect
@@ -182,41 +194,54 @@ export const AiFactoryPlugin = define({
   }),
 })
 
-function aiFactoryBaseURL(settings: Config.Corporate) {
+function configuredBaseURL(settings: Config.Corporate) {
   const provider = record(record(settings.providers).aifactory)
   const configured = record(provider.settings ?? provider.options).baseURL
   const host =
     (typeof configured === "string" ? configured.trim() : undefined) ||
     settings.aifactory_host?.trim() ||
-    process.env.OPENCODE_AIFACTORY_HOST?.trim() ||
-    defaultBaseURL
+    process.env.OPENCODE_AIFACTORY_HOST?.trim()
+  if (!host) return
   const trimmed = host.replace(/\/+$/, "")
   return trimmed.endsWith("/v1") ? trimmed : `${trimmed}/v1`
 }
 
+function discoverGateway(http: HttpClient.HttpClient, token: string, configured: string | undefined) {
+  return Effect.gen(function* () {
+    const endpoint = configured ?? defaultBaseURL
+    const models = yield* discover(http, token, endpoint)
+    // An HTTP response proves the gateway is reachable, including auth and rate-limit errors.
+    if (Option.isSome(models)) return { endpoint, ids: models.value }
+    if (configured) return { endpoint, ids: noModels }
+
+    return {
+      endpoint: fallbackBaseURL,
+      ids: Option.getOrElse(yield* discover(http, token, fallbackBaseURL), () => noModels),
+    }
+  })
+}
+
 function discover(http: HttpClient.HttpClient, token: string, endpoint: string) {
-  return http
-    .execute(
-      HttpClientRequest.get(`${endpoint.replace(/\/+$/, "")}/models`).pipe(
-        HttpClientRequest.bearerToken(token),
-        HttpClientRequest.setHeader(ConfigManaged.PROVIDER_CONFIG_AIFACTORY_API_KEY_HEADER, token),
-      ),
-    )
-    .pipe(
-      Effect.timeout(discoveryTimeout),
-      Effect.flatMap((response) =>
-        HttpClientResponse.filterStatusOk(response).pipe(
-          Effect.flatMap(() => HttpClientResponse.schemaBodyJson(Schema.Unknown)(response)),
+  return Effect.gen(function* () {
+    const response = yield* http
+      .execute(
+        HttpClientRequest.get(`${endpoint}/models`).pipe(
+          HttpClientRequest.bearerToken(token),
+          HttpClientRequest.setHeader(ConfigManaged.PROVIDER_CONFIG_AIFACTORY_API_KEY_HEADER, token),
         ),
-      ),
-      Effect.map((payload) => {
-        const data = isRecord(payload) && Array.isArray(payload.data) ? payload.data : []
-        return data.flatMap((item) =>
-          isRecord(item) && typeof item.id === "string" && item.id.trim() ? [item.id.trim()] : [],
-        )
-      }),
-      Effect.orElseSucceed(() => []),
+      )
+      .pipe(Effect.timeout(discoveryTimeout), Effect.option)
+    if (Option.isNone(response)) return Option.none()
+    if (response.value.status < 200 || response.value.status >= 300) return Option.some<readonly string[]>(noModels)
+
+    const payload = yield* HttpClientResponse.schemaBodyJson(Schema.Unknown)(response.value).pipe(
+      Effect.orElseSucceed(() => undefined),
     )
+    const data = isRecord(payload) && Array.isArray(payload.data) ? payload.data : []
+    return Option.some<readonly string[]>(
+      data.flatMap((item) => (isRecord(item) && typeof item.id === "string" && item.id.trim() ? [item.id.trim()] : [])),
+    )
+  })
 }
 
 function definition(id: string, limits: Rule[], visibility: VisibilityRule[], defaults: readonly string[]): Model.Info {

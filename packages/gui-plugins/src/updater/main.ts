@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
+import { setTimeout } from "node:timers/promises"
 import { dialog } from "electron"
 import { Effect, Exit, Schema, Scope } from "effect"
 import { builtinMainContext } from "@opencode/plugin/gui/builtin"
@@ -200,7 +201,14 @@ async function apiKey(ctx: MainContext) {
  * The basic authorization header stays on these two API requests and is never passed to the corporate update server.
  */
 async function sidecarClient(ctx: MainContext) {
-  const server = ctx.serverEndpoints.get("sidecar")
+  // On a cold start the updater can initialize before the local CLI has published its endpoint.
+  const deadline = Date.now() + 30_000
+  let server = ctx.serverEndpoints.get("sidecar")
+
+  while (!server && Date.now() < deadline) {
+    await setTimeout(200, undefined, { signal: ctx.signal })
+    server = ctx.serverEndpoints.get("sidecar")
+  }
 
   if (!server) throw new Error("Sidecar server is unavailable")
 

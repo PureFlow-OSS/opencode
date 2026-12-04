@@ -7,7 +7,7 @@ const direct: { agent?: Agent } = {}
 const configuration: { enabled?: boolean; proxy?: string; bypass?: readonly string[] } = {}
 const proxyVariables = ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"]
 // The corporate gateway stays internal even before config loads or when its alias changes.
-const internalHosts = ["10.53.7.23", "ai.proxy01.ksq.at"]
+const internalHosts = ["10.53.7.23", "ai.proxy01.ksq.at", "proxy.aifactory.at"]
 
 export function configure(input: {
   use_http_proxy?: boolean

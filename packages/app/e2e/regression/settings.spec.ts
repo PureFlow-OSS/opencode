@@ -484,6 +484,25 @@ for (const [locale, dict] of [
   })
 }
 
+test("only offers the three corporate providers in Settings and the connection dialog", async ({ page }) => {
+  const providers = [
+    { id: "aifactory", name: "RRZ AI Factory" },
+    { id: "openai", name: "OpenAI" },
+    { id: "github-copilot", name: "GitHub Copilot" },
+  ]
+  const { settings } = await open(page, {
+    integrations: [...providers, { id: "anthropic", name: "Anthropic" }, { id: "opencode", name: "OpenCode" }].map(
+      (item) => ({ ...item, methods: [{ type: "key" }], connections: [] }),
+    ),
+  })
+
+  await settings.getByRole("tab", { name: "Providers", exact: true }).click()
+  await expect(settings.locator(".settings-provider-name")).toHaveText(providers.map((item) => item.name))
+  await settings.locator(".settings-providers-view-all").click()
+  const dialog = page.getByRole("dialog", { name: "Integrations", exact: true })
+  await expect(dialog.locator("[data-provider-id]")).toHaveText(providers.map((item) => item.name))
+})
+
 test("another server's settings page survives refresh", async ({ page }) => {
   await mockRemoteServer(page, { directory: "/remote/settings-demo" })
   const { settings } = await open(page)

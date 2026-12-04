@@ -1,5 +1,7 @@
 import { describe, expect } from "bun:test"
 import { PDFDocument } from "@napi-rs/canvas"
+import { burn } from "@kenjiuno/msgreader/lib/Burner.js"
+import { TypeEnum } from "@kenjiuno/msgreader/lib/Reader.js"
 import { Message, Media } from "@opencode/ai/effect"
 import { Agent } from "@opencode/core/agent"
 import { Config } from "@opencode/core/config"
@@ -232,7 +234,9 @@ describe("document tools", () => {
     Effect.gen(function* () {
       const input = yield* fixture(false)
       const context = yield* setup(input)
-      const data = yield* Effect.promise(() => Bun.file(new URL("../fixture/outlook-plain.msg", import.meta.url)).bytes())
+      const data = yield* Effect.promise(() =>
+        Bun.file(new URL("../fixture/outlook-plain.msg", import.meta.url)).bytes(),
+      )
       const messages = toLLMMessages(
         [
           SessionMessage.User.make({
@@ -264,6 +268,7 @@ describe("document tools", () => {
       })
       expect(event.messages[0].content.every((part) => part.type !== "media")).toBe(true)
       expect(JSON.stringify(event.messages)).toContain("Subject: Budget Q4")
+      expect(JSON.stringify(event.messages)).toContain("call document_attachments with the email")
       expect(input.requests).toHaveLength(0)
       const search = yield* context.run("document_search", { query: "VOLLTEXT_800" })
       expect(search.status).toBe("completed")
@@ -271,6 +276,49 @@ describe("document tools", () => {
       const summary = yield* context.run("document_summary", {})
       expect(summary.status).toBe("completed")
       expect(JSON.stringify(input.requests)).toContain("kosten.xlsx")
+    }),
+  )
+
+  it.effect("extracts an embedded PDF from a cached Outlook email and searches its contents", () =>
+    Effect.gen(function* () {
+      const fixtureInput = yield* fixture(false)
+      const context = yield* setup(fixtureInput)
+      const global = yield* Global.Service
+      const cache = DocumentCache.make(path.join(global.data, "document-cache"))
+      const stream = (name: string, value: Uint8Array) => ({
+        name,
+        type: TypeEnum.DOCUMENT,
+        length: value.byteLength,
+        binaryProvider: () => value,
+      })
+      const data = pdf()
+      const email = burn([
+        { name: "Root Entry", type: TypeEnum.ROOT, length: 0, children: [1, 2] },
+        stream("__substg1.0_0037001F", Buffer.from("Report\0", "utf16le")),
+        { name: "__attach_version1.0_#00000000", type: TypeEnum.DIRECTORY, length: 0, children: [3, 4] },
+        stream("__substg1.0_3707001F", Buffer.from("..\\report.pdf\0", "utf16le")),
+        stream("__substg1.0_37010102", data),
+      ])
+      const parent = yield* Effect.promise(() =>
+        cache.put(context.session.id, email, "report.msg", "application/vnd.ms-outlook"),
+      )
+
+      const extracted = yield* context.run("document_attachments", { cache_id: parent.id })
+      expect(extracted.status).toBe("completed")
+      expect(JSON.stringify(extracted.content)).toContain("report.pdf")
+      const files = yield* Effect.promise(() => cache.list(context.session.id))
+      const child = files.find((file) => file.filename === "report.pdf")
+      expect(child?.mime).toBe("application/pdf")
+      if (!child) return
+      expect(
+        new Uint8Array(yield* Effect.promise(() => cache.source(context.session.id, child.id).arrayBuffer())),
+      ).toEqual(data)
+      const search = yield* context.run("document_search", { cache_id: child.id, query: "Revenue" })
+      expect(search.status).toBe("completed")
+      expect(JSON.stringify(search.content)).toContain("Revenue 1200")
+      const recall = yield* context.run("vision_recall", { cache_id: child.id, pages: [2] })
+      expect(recall.status).toBe("completed")
+      expect(fixtureInput.requests.at(-1)?.model).toBe("vision-worker")
     }),
   )
 
