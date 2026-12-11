@@ -11,15 +11,9 @@ const cache = new Map<string, { until: number; payload: Record<string, unknown> 
 const decode = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
 
 export function updateBaseUrl(config?: unknown) {
-  if (HttpProxy.customerUpdater) return HttpProxy.customerUpdater
   const embedded = typeof OPENCODE_UPDATE_BASE_URL === "undefined" ? undefined : OPENCODE_UPDATE_BASE_URL
   const configured = isRecord(config) && typeof config.updater === "string" ? config.updater.trim() : undefined
-  return (
-    configured ||
-    process.env.OPENCODE_UPDATE_BASE_URL?.trim() ||
-    embedded ||
-    "http://10.53.7.23/opencode"
-  ).replace(/\/+$/, "")
+  return HttpProxy.updaterBaseUrl(configured || process.env.OPENCODE_UPDATE_BASE_URL?.trim() || embedded)
 }
 
 export function providerConfigUrl(config?: unknown) {
@@ -79,7 +73,7 @@ export async function readProviderConfig(
     ...init,
     headers,
     signal: AbortSignal.timeout(3000),
-    ...(HttpProxy.customerUpdater ? { redirect: "error" } : {}),
+    ...(url.startsWith("https://opencode.aifactory.at/") ? { redirect: "error" } : {}),
   })
     .then(async (response) => (response.ok ? providerConfigPayload(await response.json()) : undefined))
     .catch(() => undefined)

@@ -19,6 +19,18 @@ export const customerUpdater = raitecCustomer
     ? "https://opencode.aifactory.at/opencode"
     : undefined
 export const externalGateway = "https://proxy.aifactory.at/v1"
+export const internalUpdater = "https://opencode.aifactory.at/opencode/internal"
+
+export function updaterBaseUrl(configured?: string) {
+  if (customerUpdater) return customerUpdater
+  const url = configured?.trim().replace(/\/+$/, "")
+  return !url ||
+    url === "http://10.53.7.23/opencode" ||
+    url === "https://opencode.ai.local.programmierfabrik.at/opencode" ||
+    url === "https://opencode.aifactory.at/opencode"
+    ? internalUpdater
+    : url
+}
 
 export function configure(input: {
   use_http_proxy?: boolean
@@ -29,7 +41,7 @@ export function configure(input: {
   configuration.enabled = externalBuild ? false : input.use_http_proxy
   configuration.proxy = input.http_proxy
   const host = input.aifactory_host || process.env.OPENCODE_AIFACTORY_HOST || "http://10.53.7.23/v1"
-  configuration.bypass = [host, input.updater || process.env.OPENCODE_UPDATE_BASE_URL || "http://10.53.7.23/opencode"]
+  configuration.bypass = [host, updaterBaseUrl(input.updater || process.env.OPENCODE_UPDATE_BASE_URL)]
     .filter((value) => URL.canParse(value))
     .map((value) => new URL(value).hostname)
 }

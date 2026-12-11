@@ -18,11 +18,11 @@ export function serviceBuildID(buildID: string | undefined, updater: string | un
 }
 
 export function fromProcess() {
-  if (HttpProxy.customerUpdater) return { OPENCODE_UPDATE_BASE_URL: HttpProxy.customerUpdater }
-  return make({
+  const settings = make({
     runtime: process.env.OPENCODE_UPDATE_BASE_URL,
     // SAFETY: the build replaces this string constant, while direct source tests have no binding to read.
     // eslint-disable-next-line anti-slop/no-runtime-typeof
     embedded: typeof OPENCODE_UPDATE_BASE_URL === "string" ? OPENCODE_UPDATE_BASE_URL : undefined,
   })
+  return { OPENCODE_UPDATE_BASE_URL: HttpProxy.updaterBaseUrl(settings?.OPENCODE_UPDATE_BASE_URL) }
 }

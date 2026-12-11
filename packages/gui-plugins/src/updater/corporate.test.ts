@@ -40,7 +40,10 @@ describe("corporate updater", () => {
       )
       expect(corporateBaseUrl({})).toBe("https://environment.example/opencode")
       delete process.env.OPENCODE_UPDATE_BASE_URL
-      expect(corporateBaseUrl({})).toBe("http://10.53.7.23/opencode")
+      expect(corporateBaseUrl({})).toBe("https://opencode.aifactory.at/opencode/internal")
+      expect(corporateBaseUrl({ updater: "https://opencode.ai.local.programmierfabrik.at/opencode/" })).toBe(
+        "https://opencode.aifactory.at/opencode/internal",
+      )
     } finally {
       if (previous === undefined) delete process.env.OPENCODE_UPDATE_BASE_URL
       else process.env.OPENCODE_UPDATE_BASE_URL = previous
@@ -78,18 +81,18 @@ describe("corporate updater", () => {
           const target = new URL(request.url)
           seen.push({ url: target, headers: request.headers })
 
-          return response(target.pathname.endsWith("/version") ? "2.1.3" : "http://10.53.7.23/opencode/feed")
+          return response(target.pathname.endsWith("/version") ? "2.1.3" : "https://opencode.aifactory.at/opencode/internal/feed")
         },
       },
     )
 
     expect(result).toEqual({
-      baseUrl: "http://10.53.7.23/opencode",
+      baseUrl: "https://opencode.aifactory.at/opencode/internal",
       version: "2.1.3",
-      url: "http://10.53.7.23/opencode/feed",
-      configUrl: "http://10.53.7.23/opencode/config",
+      url: "https://opencode.aifactory.at/opencode/internal/feed",
+      configUrl: "https://opencode.aifactory.at/opencode/internal/config",
     })
-    expect(seen.map((item) => item.url.pathname)).toEqual(["/opencode/version", "/opencode/url"])
+    expect(seen.map((item) => item.url.pathname)).toEqual(["/opencode/internal/version", "/opencode/internal/url"])
     expect(seen.map((item) => item.headers.get(API_KEY_HEADER))).toEqual(["secret", "secret"])
     expect(seen.map((item) => item.headers.get("X-OpenCode-Version"))).toEqual(["2.1.2", "2.1.2"])
   })
@@ -147,7 +150,7 @@ describe("corporate updater", () => {
   test("reports the URL and HTTP status for failed responses", async () => {
     await expect(
       fetchCorporateUpdate({}, { fetchFn: () => response("offline", { status: 503, statusText: "Unavailable" }) }),
-    ).rejects.toThrow("Update server request failed for http://10.53.7.23/opencode/version: HTTP 503 Unavailable")
+    ).rejects.toThrow("Update server request failed for https://opencode.aifactory.at/opencode/internal/version: HTTP 503 Unavailable")
   })
 
   test("fetches the trusted changelog route with the custom key header and no channel query", async () => {
@@ -202,7 +205,7 @@ describe("corporate updater", () => {
 
   test("reports an empty corporate response", async () => {
     await expect(fetchCorporateUpdate({}, { fetchFn: () => response(" ") })).rejects.toThrow(
-      "Update server returned an empty response for http://10.53.7.23/opencode/version",
+      "Update server returned an empty response for https://opencode.aifactory.at/opencode/internal/version",
     )
   })
 

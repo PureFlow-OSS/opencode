@@ -1,4 +1,6 @@
 using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.HttpOverrides;
+using System.Net;
 using Microsoft.Extensions.Configuration;
 using System.Text.Json.Serialization;
 using System.Text.Json;
@@ -90,6 +92,12 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 
 var app = builder.Build();
 
+if (IPAddress.TryParse(builder.Configuration["UpdaterExternal:TrustedProxyAddress"], out var proxy))
+{
+  var forwarded = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor };
+  forwarded.KnownProxies.Add(proxy);
+  app.UseForwardedHeaders(forwarded);
+}
 app.UseCors();
 app.UseExternalDelivery();
 app.UseRouting();
@@ -1019,7 +1027,9 @@ static string BuildFeedUrl(UpdaterRollout rollout, HttpRequest request)
 {
   var baseUrl = rollout.Channel.IsCustomer()
     ? $"{ExternalDelivery.BaseUrl(rollout.Channel)}/feed"
-    : $"{GetPublicBaseUrl(rollout.Options, request).TrimEnd('/')}/opencode/feed";
+    : ExternalDelivery.IsPublic(request.HttpContext)
+      ? $"{ExternalDelivery.PublicBaseUrl}{ExternalDelivery.InternalPath}/feed"
+      : $"{GetPublicBaseUrl(rollout.Options, request).TrimEnd('/')}/opencode/feed";
   return rollout.IsBeta && !string.IsNullOrWhiteSpace(rollout.ChannelToken)
     ? $"{baseUrl}?beta={rollout.ChannelToken}"
     : baseUrl;
@@ -2746,11 +2756,13 @@ sealed class UpdaterRolloutResolver(
 {
   public async Task<UpdaterRollout> ResolveAsync(HttpRequest request, CancellationToken cancellationToken)
   {
-    if (ExternalDelivery.Channel(request.HttpContext) is { } customer)
+    if (ExternalDelivery.Channel(request.HttpContext) is { } authenticated)
     {
-      var external = await configStore.LoadUpdaterOptionsAsync(customer, cancellationToken);
-      external.Version = feed.TryReadVersionFromLatestYml(customer) ?? "0.0.0";
-      return new UpdaterRollout(external, external.Version, customer);
+      var selected = await configStore.LoadUpdaterOptionsAsync(authenticated, cancellationToken);
+      if (authenticated.IsCustomer())
+        return new UpdaterRollout(selected, feed.TryReadVersionFromLatestYml(authenticated) ?? "0.0.0", authenticated);
+      var fallback = authenticated == UpdaterChannel.Normal ? selected : await configStore.LoadUpdaterOptionsAsync(UpdaterChannel.Normal, cancellationToken);
+      return CreateRollout(selected, fallback, authenticated, null);
     }
     var stable = await configStore.LoadUpdaterOptionsAsync(UpdaterChannel.Normal, cancellationToken);
     if (request.Query.TryGetValue("beta", out var queryBeta) && queryBeta.Count > 0)
@@ -2797,25 +2809,43 @@ sealed class UpdaterRolloutResolver(
     );
   }
 
-  public async Task<UpdaterChannel> ResolveChannelAsync(string key, UpdaterBetaOptions beta, CancellationToken cancellationToken)
+  public async Task<UpdaterChannel?> ResolvePublicInternalAsync(string key, CancellationToken cancellationToken)
   {
-    var cacheKey = $"channel:{ComputeHash(key)}";
+    var beta = await configStore.LoadBetaOptionsAsync(cancellationToken);
+    if (string.IsNullOrWhiteSpace(beta.LiteLLM.BaseUrl)) return null;
+    return await ResolveKeyAsync(key, beta, cancellationToken, requireValid: true);
+  }
+
+  public async Task<UpdaterChannel> ResolveChannelAsync(string key, UpdaterBetaOptions beta, CancellationToken cancellationToken) =>
+    await ResolveKeyAsync(key, beta, cancellationToken) ?? UpdaterChannel.Normal;
+
+  async Task<UpdaterChannel?> ResolveKeyAsync(string key, UpdaterBetaOptions beta, CancellationToken cancellationToken, bool requireValid = false)
+  {
+    var cacheKey = $"{(requireValid ? "authenticated-channel" : "channel")}:{ComputeHash(key)}";
     if (cache.TryGetValue(cacheKey, out UpdaterChannel cached)) return cached;
 
-    using var request = new HttpRequestMessage(HttpMethod.Get, BuildLiteLLMKeyInfoUrl(beta, key));
-    request.Headers.TryAddWithoutValidation("x-litellm-api-key", ResolveLiteLLMApiKey(beta, key));
+    var url = requireValid
+      ? $"{beta.LiteLLM.BaseUrl.TrimEnd('/')}/{beta.LiteLLM.KeyInfoPath.TrimStart('/')}"
+      : BuildLiteLLMKeyInfoUrl(beta, key);
+    using var request = new HttpRequestMessage(HttpMethod.Get, url);
+    if (requireValid) request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key);
+    request.Headers.TryAddWithoutValidation("x-litellm-api-key", requireValid ? key : ResolveLiteLLMApiKey(beta, key));
 
     try
     {
-      using var response = await clientFactory.CreateClient().SendAsync(request, cancellationToken);
+      using var response = await clientFactory.CreateClient(requireValid ? "external-litellm" : "").SendAsync(request, cancellationToken);
       if (!response.IsSuccessStatusCode)
       {
+        if (requireValid) return null;
         cache.Set(cacheKey, UpdaterChannel.Normal, TimeSpan.FromMinutes(2));
         return UpdaterChannel.Normal;
       }
 
       await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
       using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+      if (requireValid && (document.RootElement.ValueKind != JsonValueKind.Object
+        || !document.RootElement.TryGetProperty("info", out var info) || info.ValueKind != JsonValueKind.Object
+        || (info.TryGetProperty("blocked", out var blocked) && blocked.ValueKind == JsonValueKind.True))) return null;
       var groups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
       var users = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
       CollectGroupCandidates(document.RootElement, groups);
@@ -2824,14 +2854,15 @@ sealed class UpdaterRolloutResolver(
         ?? ClientUserName(document.RootElement);
       if (!string.IsNullOrWhiteSpace(userName)) cache.Set($"client-user:{ComputeHash(key)}", userName, TimeSpan.FromMinutes(5));
       var channel =
-        MatchesGroups(beta.Groups, groups) || MatchesUsers(beta.Users, users) ? UpdaterChannel.Beta :
-        MatchesGroups(beta.AiGildeGroups, groups) || MatchesUsers(beta.AiGildeUsers, users) ? UpdaterChannel.AiGilde :
+        (!requireValid || beta.Enabled) && (MatchesGroups(beta.Groups, groups) || MatchesUsers(beta.Users, users)) ? UpdaterChannel.Beta :
+        (!requireValid || beta.Enabled) && (MatchesGroups(beta.AiGildeGroups, groups) || MatchesUsers(beta.AiGildeUsers, users)) ? UpdaterChannel.AiGilde :
         UpdaterChannel.Normal;
       cache.Set(cacheKey, channel, TimeSpan.FromMinutes(channel == UpdaterChannel.Normal ? 2 : 5));
       return channel;
     }
-    catch
+    catch when (!cancellationToken.IsCancellationRequested)
     {
+      if (requireValid) return null;
       cache.Set(cacheKey, UpdaterChannel.Normal, TimeSpan.FromMinutes(1));
       return UpdaterChannel.Normal;
     }
@@ -2843,7 +2874,7 @@ sealed class UpdaterRolloutResolver(
     try
     {
       var beta = await configStore.LoadBetaOptionsAsync(cancellationToken);
-      var key = request.Headers[beta.HeaderName].FirstOrDefault()?.Trim();
+      var key = request.Headers[ExternalDelivery.IsPublic(request.HttpContext) ? ExternalDelivery.KeyHeader : beta.HeaderName].FirstOrDefault()?.Trim();
       if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(beta.LiteLLM.BaseUrl)) return;
       var identityKey = $"client-user:{ComputeHash(key)}";
       if (!cache.TryGetValue(identityKey, out string? userName))

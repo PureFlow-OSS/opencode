@@ -13,8 +13,11 @@ test("publishes durable staged releases without feedback and rolls back failed p
     hostname: "127.0.0.1",
     port: 0,
     fetch(request) {
-      const key = new URL(request.url).searchParams.get("key")
-      return Response.json({ info: { username: key === "beta-key" ? "beta-user" : "gilde-user" } })
+      const bearer = request.headers.get("authorization")
+      const key = bearer?.replace(/^Bearer /, "") ?? new URL(request.url).searchParams.get("key")
+      if (bearer && key !== "beta-key" && key !== "gilde-key" && key !== "normal-key")
+        return new Response(null, { status: 401 })
+      return Response.json({ info: { username: key === "beta-key" ? "beta-user" : key === "normal-key" ? "normal-user" : "gilde-user" } })
     },
   })
   const externalGateway = Bun.serve({
@@ -208,6 +211,18 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2','2.0.0','2.1.0')) {
     expect(await file(`${feed("normal")}/beta/latest.yml`).exists()).toBe(false)
     expect(await file(`${feed("normal")}/ai-gilde/latest.yml`).exists()).toBe(false)
     expect((await external("/admin/releases")).status).toBe(404)
+    const internal = "/internal"
+    expect((await external(internal + "/admin/releases", "beta-key")).status).toBe(404)
+    expect(await (await external(internal + "/version", "beta-key")).text()).toBe("1.0.1")
+    expect(await (await external(internal + "/version", "normal-key")).text()).toBe("1.0.0")
+    expect(await (await external(internal + "/url", "beta-key")).text()).toBe("https://opencode.aifactory.at/opencode/internal/feed")
+    expect((await external(internal + "/feed/latest.yml", "beta-key")).status).toBe(200)
+    expect((await external(internal + "/provider-config.json", "normal-key")).status).toBe(200)
+    expect((await external(internal + "/mcp-store.json", "normal-key")).status).toBe(200)
+    expect((await external(internal + "/feed/latest.yml?beta=legacy", "customer-key", { "X-Forwarded-For": "10.77.1.1" })).status).toBe(401)
+    expect((await external(internal + "/provider-config.json", "raitec-key")).status).toBe(401)
+    expect(await (await external(internal + "/config", "")).json()).toMatchObject({ version: "1.0.0", deliveryStopped: true })
+    expect((await external("/feed/latest.yml", "normal-key")).status).toBe(401)
     expect(await (await external("/version")).text()).toBe("1.0.0")
     expect((await external("/feed/installer.exe")).status).toBe(404)
     expect((await upload("1.0.0", "external")).status).toBe(400)

@@ -366,7 +366,7 @@ export function getConfig() {
             ? "https://opencode.aifactory.at/opencode/raitec-customer/feed"
             : externalBuild()
               ? "https://opencode.aifactory.at/opencode/feed"
-              : "https://opencode.ai/update/api/latest/desktop/opencode/",
+              : "https://opencode.aifactory.at/opencode/internal/feed",
           channel: "latest",
         },
         deb: { fpm: [metainfoFpm(appId), legacyDesktopEntryFpm] },

@@ -228,7 +228,7 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
       OPENCODE_RAITEC_CUSTOMER_BUILD: JSON.stringify(process.env.OPENCODE_RAITEC_CUSTOMER_BUILD === "1"),
       OPENCODE_EXTERNAL_BUILD: JSON.stringify(process.env.OPENCODE_EXTERNAL_BUILD === "1"),
       OPENCODE_UPDATE_BASE_URL: JSON.stringify(
-        process.env.OPENCODE_UPDATE_BASE_URL?.trim() || "http://10.53.7.23/opencode",
+        process.env.OPENCODE_UPDATE_BASE_URL?.trim() || "https://opencode.aifactory.at/opencode/internal",
       ),
       OPENCODE_ARTIFACT: `'cli'`,
       ...(highlights ? { OPENCODE_RELEASE_HIGHLIGHTS: JSON.stringify(highlights) } : {}),

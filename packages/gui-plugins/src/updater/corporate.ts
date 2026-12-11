@@ -2,8 +2,6 @@ import { HttpProxy } from "@opencode/util/http-proxy"
 
 export const API_KEY_HEADER = "X-OpenCode-AiFactory-Api-Key"
 
-const DEFAULT_BASE_URL = "http://10.53.7.23/opencode"
-
 declare const OPENCODE_UPDATE_BASE_URL: string | undefined
 
 type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
@@ -19,8 +17,7 @@ export type CorporateSettings = {
 }
 
 export function corporateBaseUrl(settings: CorporateSettings) {
-  if (HttpProxy.customerUpdater) return HttpProxy.customerUpdater
-  return (settings.updater?.trim() || embeddedBaseUrl() || DEFAULT_BASE_URL).replace(/\/+$/, "")
+  return HttpProxy.updaterBaseUrl(settings.updater?.trim() || embeddedBaseUrl())
 }
 
 function embeddedBaseUrl() {
@@ -76,7 +73,7 @@ export async function fetchCorporateValue(url: string, options: { headers?: Head
   const response = await (options.fetchFn ?? HttpProxy.fetch)(url, {
     cache: "no-store",
     headers: options.headers,
-    ...(HttpProxy.customerUpdater ? { redirect: "error" } : {}),
+    ...(url.startsWith("https://opencode.aifactory.at/") ? { redirect: "error" } : {}),
   }).catch((cause) => {
     throw new Error(`Update server request failed for ${url}: ${message(cause)}`, { cause })
   })

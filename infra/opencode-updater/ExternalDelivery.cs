@@ -18,6 +18,7 @@ static class ExternalDelivery
   public const string PublicBaseUrl = "https://opencode.aifactory.at";
   public const string PackageMarker = "opencode-external-release";
   public const string RaitecPackageMarker = "opencode-raitec-customer-release";
+  public const string InternalPath = "/opencode/internal";
   const string RaitecPath = "/opencode/raitec-customer";
 
   public static string BaseUrl(UpdaterChannel channel) =>
@@ -25,6 +26,7 @@ static class ExternalDelivery
   const string Host = "opencode.aifactory.at";
   public const string KeyHeader = "X-OpenCode-AiFactory-Api-Key";
   static readonly object ChannelKey = new();
+  public static bool IsPublic(HttpContext context) => Channel(context).HasValue;
   static readonly HashSet<string> Endpoints = new(StringComparer.OrdinalIgnoreCase)
   {
     "/opencode/version", "/opencode/url", "/opencode/config", "/opencode/latest.json", "/opencode/changelog.md",
@@ -38,6 +40,7 @@ static class ExternalDelivery
     var settings = app.Services.GetRequiredService<IOptions<ExternalDeliveryOptions>>().Value;
     var cache = app.Services.GetRequiredService<IMemoryCache>();
     var clients = app.Services.GetRequiredService<IHttpClientFactory>();
+    var networkLog = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("UpdaterClientNetwork");
     app.Use(async (context, next) =>
     {
       var request = context.Request;
@@ -49,39 +52,55 @@ static class ExternalDelivery
 
       context.Response.Headers.CacheControl = "private, no-store";
       var raitec = request.Path.StartsWithSegments(RaitecPath, out var suffix);
+      var internalRoute = !raitec && request.Path.StartsWithSegments(InternalPath, out suffix);
       var channel = raitec ? UpdaterChannel.RaitecCustomer : UpdaterChannel.External;
-      if (raitec) request.Path = "/opencode" + suffix;
+      var baseUrl = internalRoute ? PublicBaseUrl + InternalPath : BaseUrl(channel);
+      if (raitec || internalRoute) request.Path = "/opencode" + suffix;
+      var address = context.Connection.RemoteIpAddress;
+      if (address?.IsIPv4MappedToIPv6 == true) address = address.MapToIPv4();
+      var inRaitecNetwork = address?.GetAddressBytes() is [10, 77, _, _];
+      networkLog.LogDebug("Source in 10.77.0.0/16: {InRaitecNetwork}", inRaitecNetwork);
       var path = request.Path.Value?.TrimEnd('/') ?? "";
       var feedAsset = request.Path.StartsWithSegments("/opencode/feed", out var asset)
         && !string.IsNullOrEmpty(asset.Value)
         && System.Text.RegularExpressions.Regex.IsMatch(asset.Value, @"\A/[a-zA-Z0-9][a-zA-Z0-9._+ -]*\z")
         && !asset.Value.Contains("..", StringComparison.Ordinal);
-      if (!settings.Enabled || raitec && string.IsNullOrWhiteSpace(settings.RaitecTeamId) || !HttpMethods.IsGet(request.Method) || (!Endpoints.Contains(path) && !feedAsset))
+      if ((!internalRoute && (!settings.Enabled || string.IsNullOrWhiteSpace(raitec ? settings.RaitecTeamId : settings.TeamId))) || !HttpMethods.IsGet(request.Method) || (!Endpoints.Contains(path) && !feedAsset))
       {
         context.Response.StatusCode = StatusCodes.Status404NotFound;
         return;
       }
 
       var key = request.Headers[KeyHeader].ToString().Trim();
-      if (!await IsValidKeyAsync(key, channel, settings, clients, cache, context.RequestAborted))
+      UpdaterChannel? authorized = null;
+      if (key.Length is > 0 and <= 1024 && !key.Any(char.IsWhiteSpace))
+      {
+        if (internalRoute)
+          authorized = await context.RequestServices.GetRequiredService<UpdaterRolloutResolver>().ResolvePublicInternalAsync(key, context.RequestAborted);
+        else if (await IsValidKeyAsync(key, channel, settings, clients, cache, context.RequestAborted))
+          authorized = channel;
+      }
+      if (authorized is null)
       {
         if (path.Equals("/opencode/url", StringComparison.OrdinalIgnoreCase))
-          await context.Response.WriteAsync($"{BaseUrl(channel)}/feed", context.RequestAborted);
-        else if (path.Equals("/opencode/version", StringComparison.OrdinalIgnoreCase))
+          await context.Response.WriteAsync($"{baseUrl}/feed", context.RequestAborted);
+        else if (path.Equals("/opencode/version", StringComparison.OrdinalIgnoreCase) || path.Equals("/opencode/config", StringComparison.OrdinalIgnoreCase))
         {
           var version = request.Headers["X-OpenCode-Version"].ToString();
           if (!System.Text.RegularExpressions.Regex.IsMatch(version, @"\A\d+\.\d+\.\d+(?:[-+][\da-zA-Z.+-]+)?\z")) version = "0.0.0";
           context.Response.Headers["X-OpenCode-Delivery-Stopped"] = "true";
-          await context.Response.WriteAsync(version, context.RequestAborted);
+          if (path.Equals("/opencode/config", StringComparison.OrdinalIgnoreCase))
+            await context.Response.WriteAsJsonAsync(new { version, url = $"{baseUrl}/feed", deliveryStopped = true }, context.RequestAborted);
+          else await context.Response.WriteAsync(version, context.RequestAborted);
         }
         else context.Response.StatusCode = StatusCodes.Status401Unauthorized;
         return;
       }
 
-      context.Items[ChannelKey] = channel;
+      context.Items[ChannelKey] = authorized.Value;
       // The internal global stores may contain private endpoints or packages. External MCPs are managed per stage.
-      if (path.Equals("/opencode/mcp-store.json", StringComparison.OrdinalIgnoreCase)
-        || path.Equals("/opencode/plugin-store.json", StringComparison.OrdinalIgnoreCase))
+      if (authorized.Value.IsCustomer() && (path.Equals("/opencode/mcp-store.json", StringComparison.OrdinalIgnoreCase)
+        || path.Equals("/opencode/plugin-store.json", StringComparison.OrdinalIgnoreCase)))
       {
         await context.Response.WriteAsJsonAsync(Array.Empty<object>(), context.RequestAborted);
         return;
@@ -92,7 +111,6 @@ static class ExternalDelivery
 
   static async Task<bool> IsValidKeyAsync(string key, UpdaterChannel channel, ExternalDeliveryOptions settings, IHttpClientFactory clients, IMemoryCache cache, CancellationToken cancellationToken)
   {
-    if (key.Length is 0 or > 1024 || key.Any(char.IsWhiteSpace)) return false;
     var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
     var cacheKey = ("external-litellm-key", channel, hash);
     if (cache.TryGetValue(cacheKey, out bool valid)) return valid;
@@ -116,8 +134,7 @@ static class ExternalDelivery
       {
         if (string.IsNullOrEmpty(raitecTeam) || team != raitecTeam) return false;
       }
-      else if ((!string.IsNullOrEmpty(raitecTeam) && team == raitecTeam)
-        || (!string.IsNullOrWhiteSpace(settings.TeamId) && team != settings.TeamId.Trim())) return false;
+      else if (team != settings.TeamId?.Trim() || team == raitecTeam) return false;
       cache.Set(cacheKey, true, TimeSpan.FromMinutes(2));
       return true;
     }
