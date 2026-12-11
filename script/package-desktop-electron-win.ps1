@@ -1,7 +1,8 @@
 param(
   [string] $WorkingDirectory = (Join-Path $PSScriptRoot "..\packages\desktop"),
   [switch] $SkipCliBuild,
-  [switch] $External
+  [switch] $External,
+  [switch] $RaitecCustomer
 )
 
 $ErrorActionPreference = "Stop"
@@ -27,13 +28,17 @@ $originalOpenCodeCliDist = $env:OPENCODE_CLI_DIST
 $originalOpenCodeTarget = $env:OPENCODE_TARGET
 $originalOutputDirectory = $env:OPENCODE_ELECTRON_OUTPUT_DIR
 $originalExternalBuild = $env:OPENCODE_EXTERNAL_BUILD
+$originalRaitecBuild = $env:OPENCODE_RAITEC_CUSTOMER_BUILD
 $originalChannel = $env:OPENCODE_CHANNEL
 $externalBuild = $External -or $originalExternalBuild -eq "1"
-if ($externalBuild -and ($SkipCliBuild -or $originalOpenCodeCliDist)) {
+$raitecBuild = $RaitecCustomer -or $originalRaitecBuild -eq "1"
+if ($externalBuild -and $raitecBuild) { throw "Choose one customer build profile" }
+$customerBuild = $externalBuild -or $raitecBuild
+if ($customerBuild -and ($SkipCliBuild -or $originalOpenCodeCliDist)) {
   throw "Build the customer CLI together with the desktop. Unset OPENCODE_CLI_DIST and omit -SkipCliBuild."
 }
 $outputDirectory = if ([string]::IsNullOrWhiteSpace($originalOutputDirectory)) {
-  Join-Path $desktopDirectory $(if ($externalBuild) { "dist-external" } else { "dist" })
+  Join-Path $desktopDirectory $(if ($raitecBuild) { "dist-raitec-customer" } elseif ($externalBuild) { "dist-external" } else { "dist" })
 } elseif ([IO.Path]::IsPathRooted($originalOutputDirectory.Trim())) {
   [IO.Path]::GetFullPath($originalOutputDirectory.Trim())
 } else {
@@ -50,17 +55,16 @@ Push-Location $desktopDirectory
 try {
   # The packager and changelog copy must use the same directory, resolved before either build runs.
   $env:OPENCODE_ELECTRON_OUTPUT_DIR = $outputDirectory
-  if ($externalBuild) {
-    $env:OPENCODE_EXTERNAL_BUILD = "1"
-    $env:OPENCODE_CHANNEL = "prod"
-  }
+  if ($externalBuild) { $env:OPENCODE_EXTERNAL_BUILD = "1" }
+  if ($raitecBuild) { $env:OPENCODE_RAITEC_CUSTOMER_BUILD = "1" }
+  if ($customerBuild) { $env:OPENCODE_CHANNEL = "prod" }
   if ($SkipCliBuild -and -not $env:OPENCODE_CLI_DIST) {
     throw "-SkipCliBuild requires OPENCODE_CLI_DIST to point to an existing CLI distribution"
   }
 
   if (-not $SkipCliBuild -and -not $env:OPENCODE_CLI_DIST) {
     $packagesDirectory = (Resolve-Path (Join-Path $desktopDirectory "..")).Path
-    $cliDistribution = Join-Path $packagesDirectory $(if ($externalBuild) { "cli/.cache/external-desktop" } else { "cli/.cache/local-desktop" })
+    $cliDistribution = Join-Path $packagesDirectory $(if ($raitecBuild) { "cli/.cache/raitec-customer-desktop" } elseif ($externalBuild) { "cli/.cache/external-desktop" } else { "cli/.cache/local-desktop" })
     $env:OPENCODE_TARGET = "windows-x64-baseline"
     Invoke-Bun @(
       "../cli/script/build.ts",
@@ -87,11 +91,11 @@ try {
   # package:win explicitly loads electron-builder.config.ts, which reads version/output from the environment.
   Invoke-Bun @("package:win")
 
-  $installer = if ($externalBuild) { "opencode-external-win-x64.exe" } else { "opencode-desktop-win-x64.exe" }
+  $installer = if ($raitecBuild) { "opencode-raitec-customer-win-x64.exe" } elseif ($externalBuild) { "opencode-external-win-x64.exe" } else { "opencode-desktop-win-x64.exe" }
   if (-not (Test-Path -LiteralPath (Join-Path $outputDirectory $installer) -PathType Leaf)) {
     throw "The configured Windows installer was not produced in $outputDirectory. Check the loaded electron-builder configuration."
   }
-  $changelog = if ($externalBuild) { "resources/CHANGELOG-external.md" } else { "../../CHANGELOG.md" }
+  $changelog = if ($raitecBuild) { "resources/CHANGELOG-raitec-customer.md" } elseif ($externalBuild) { "resources/CHANGELOG-external.md" } else { "../../CHANGELOG.md" }
   Copy-Item -LiteralPath (Join-Path $desktopDirectory $changelog) -Destination (Join-Path $outputDirectory "changelog.md") -Force
   $archivePath = Join-Path $outputDirectory ((Split-Path -Path $outputDirectory -Leaf) + '.zip')
   Invoke-Bun @('script/package-corporate-release.ts', '--assets', $outputDirectory, '--output', $archivePath)
@@ -100,6 +104,7 @@ try {
 }
 finally {
   Pop-Location
+  [Environment]::SetEnvironmentVariable("OPENCODE_RAITEC_CUSTOMER_BUILD", $originalRaitecBuild, "Process")
   [Environment]::SetEnvironmentVariable("OPENCODE_EXTERNAL_BUILD", $originalExternalBuild, "Process")
   [Environment]::SetEnvironmentVariable("OPENCODE_CHANNEL", $originalChannel, "Process")
   [Environment]::SetEnvironmentVariable("OPENCODE_TARGET", $originalOpenCodeTarget, "Process")

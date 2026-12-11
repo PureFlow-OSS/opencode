@@ -4,7 +4,7 @@ import { injectMutation, injectQuery } from "@tanstack/angular-query-experimenta
 import { ApiService, McpConfig } from "./api.service"
 import { ChannelPickerComponent } from "./channel-picker.component"
 
-type Channel = "normal" | "beta" | "external"
+type Channel = "normal" | "beta" | "external" | "raitec-customer"
 
 type McpDraft = {
   use_http_proxy: boolean

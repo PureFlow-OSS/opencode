@@ -5,6 +5,7 @@ on:
     branches:
       - dev
       - updater-external
+      - raitec-customer
     paths:
       - .github/workflows/build-updater-image.yml
       - infra/opencode-updater/**

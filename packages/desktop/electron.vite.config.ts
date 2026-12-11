@@ -4,7 +4,7 @@ import { pickerPlugin } from "./script/picker"
 import { nodePtyPackage } from "./script/utils"
 
 function resolveChannel() {
-  if (process.env.OPENCODE_EXTERNAL_BUILD === "1") return "prod"
+  if (process.env.OPENCODE_EXTERNAL_BUILD === "1" || process.env.OPENCODE_RAITEC_CUSTOMER_BUILD === "1") return "prod"
   const raw = process.env.OPENCODE_CHANNEL
 
   if (raw === "local" || raw === "dev" || raw === "beta" || raw === "prod") return raw
@@ -48,6 +48,7 @@ export default defineConfig(({ command }) => {
         "import.meta.env.OPENCODE_CHANNEL": JSON.stringify(channel === "local" ? "dev" : channel),
         // CLI service registrations follow the raw CLI build channel (prod differs from latest).
         "import.meta.env.OPENCODE_CLI_CHANNEL": JSON.stringify(process.env.OPENCODE_EXTERNAL_BUILD === "1" ? "external" : (process.env.OPENCODE_CHANNEL ?? "latest")),
+        OPENCODE_RAITEC_CUSTOMER_BUILD: JSON.stringify(process.env.OPENCODE_RAITEC_CUSTOMER_BUILD === "1"),
         OPENCODE_EXTERNAL_BUILD: JSON.stringify(process.env.OPENCODE_EXTERNAL_BUILD === "1"),
         OPENCODE_UPDATE_BASE_URL: process.env.OPENCODE_UPDATE_BASE_URL
           ? JSON.stringify(process.env.OPENCODE_UPDATE_BASE_URL)
@@ -117,7 +118,7 @@ export default defineConfig(({ command }) => {
       },
       define: {
         "import.meta.env.OPENCODE_VERSION": JSON.stringify(process.env.OPENCODE_VERSION),
-        "import.meta.env.VITE_OPENCODE_EXTERNAL_BUILD": JSON.stringify(process.env.OPENCODE_EXTERNAL_BUILD === "1"),
+        "import.meta.env.VITE_OPENCODE_EXTERNAL_BUILD": JSON.stringify(process.env.OPENCODE_EXTERNAL_BUILD === "1" || process.env.OPENCODE_RAITEC_CUSTOMER_BUILD === "1"),
         "import.meta.env.VITE_OPENCODE_CHANNEL": JSON.stringify(channel),
         "import.meta.env.OPENCODE_TEST_ONBOARDING": JSON.stringify(
           command === "serve" && process.env.OPENCODE_TEST_ONBOARDING === "1",

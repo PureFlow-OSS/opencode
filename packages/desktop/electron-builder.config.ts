@@ -77,10 +77,11 @@ async function signWindows(configuration: { path: string }) {
 // Preview channels trade slightly larger packages for substantially faster compression.
 const previewCompressionFpm = (target: "deb" | "rpm") => [`--${target}-compression-level`, "1"]
 
+const raitecCustomer = () => process.env.OPENCODE_RAITEC_CUSTOMER_BUILD === "1"
 const externalBuild = () => process.env.OPENCODE_EXTERNAL_BUILD === "1"
 
 function resolveChannel() {
-  if (externalBuild()) return "prod"
+  if (externalBuild() || raitecCustomer()) return "prod"
   const raw = process.env.OPENCODE_CHANNEL
 
   if (raw === "dev" || raw === "beta" || raw === "prod") return raw
@@ -115,7 +116,7 @@ const getBase = (appId: string): Configuration => {
   const desktopName = `${appId}.desktop`
 
   return {
-    artifactName: externalBuild() ? "opencode-external-${os}-${arch}.${ext}" : "opencode-desktop-${os}-${arch}.${ext}",
+    artifactName: "opencode-" + (raitecCustomer() ? "raitec-customer" : externalBuild() ? "external" : "desktop") + "-${os}-${arch}.${ext}",
     directories: {
       output: process.env.OPENCODE_ELECTRON_OUTPUT_DIR?.trim() || "dist",
       buildResources: "resources",
@@ -361,9 +362,11 @@ export function getConfig() {
         dmg: { icon: "resources/icons/icon.icns" },
         publish: {
           provider: "generic",
-          url: externalBuild()
-            ? "https://opencode.aifactory.at/opencode/feed"
-            : "https://opencode.ai/update/api/latest/desktop/opencode/",
+          url: raitecCustomer()
+            ? "https://opencode.aifactory.at/opencode/raitec-customer/feed"
+            : externalBuild()
+              ? "https://opencode.aifactory.at/opencode/feed"
+              : "https://opencode.ai/update/api/latest/desktop/opencode/",
           channel: "latest",
         },
         deb: { fpm: [metainfoFpm(appId), legacyDesktopEntryFpm] },

@@ -11,7 +11,7 @@ const cache = new Map<string, { until: number; payload: Record<string, unknown> 
 const decode = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
 
 export function updateBaseUrl(config?: unknown) {
-  if (HttpProxy.externalBuild) return HttpProxy.externalUpdater
+  if (HttpProxy.customerUpdater) return HttpProxy.customerUpdater
   const embedded = typeof OPENCODE_UPDATE_BASE_URL === "undefined" ? undefined : OPENCODE_UPDATE_BASE_URL
   const configured = isRecord(config) && typeof config.updater === "string" ? config.updater.trim() : undefined
   return (
@@ -79,7 +79,7 @@ export async function readProviderConfig(
     ...init,
     headers,
     signal: AbortSignal.timeout(3000),
-    ...(HttpProxy.externalBuild ? { redirect: "error" } : {}),
+    ...(HttpProxy.customerUpdater ? { redirect: "error" } : {}),
   })
     .then(async (response) => (response.ok ? providerConfigPayload(await response.json()) : undefined))
     .catch(() => undefined)

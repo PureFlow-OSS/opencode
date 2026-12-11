@@ -17,7 +17,7 @@ import { ChannelPickerComponent } from "./channel-picker.component"
         </div>
         <div class="header-actions">
           <app-channel-picker [channel]="channel()" [allowAiGilde]="true" [allowExternal]="true" [disabled]="!!promoting() || savingProvider()" (channelChange)="setChannel($event)" />
-          @if (channel() === 'external') {
+          @if (channel() === 'external' || channel() === 'raitec-customer') {
             <button type="button" class="secondary" (click)="syncPolicy()" [disabled]="savingProvider()">Vorgaben aus Normal übernehmen</button>
           }
           <button type="button" class="secondary" (click)="syncModels()" [disabled]="syncingModels()">{{ syncingModels() ? 'Refreshing…' : 'Fetch models from LiteLLM' }}</button>
@@ -136,7 +136,7 @@ import { ChannelPickerComponent } from "./channel-picker.component"
                 </div>
                 <div class="model-card-actions">
                   <button type="button" class="secondary" (click)="syncContext(model.model)" [disabled]="syncingContext() === model.model">{{ syncingContext() === model.model ? 'Syncing…' : 'Sync context' }}</button>
-                  @if (channel() !== 'beta') {
+                  @if (channel() === 'ai-gilde' || channel() === 'normal') {
                     <button type="button" class="secondary promote" (click)="promote(model.model)" [disabled]="promoting() === model.model || syncingContext() === model.model">
                       {{ promoting() === model.model ? 'Promoting…' : channel() === 'ai-gilde' ? 'Von Beta übernehmen' : 'Von AI Gilde übernehmen' }}
                     </button>
@@ -230,7 +230,7 @@ import { ChannelPickerComponent } from "./channel-picker.component"
 })
 export class ModelStatusPanelComponent {
   readonly api = inject(ApiService)
-  readonly channel = signal<"beta" | "ai-gilde" | "normal" | "external">("beta")
+  readonly channel = signal<"beta" | "ai-gilde" | "normal" | "external" | "raitec-customer">("beta")
   readonly editing = signal<string | null>(null)
   readonly draft = signal<ModelSettings>({})
   readonly providerDraft = signal<ProviderSettings>({})
@@ -264,7 +264,7 @@ export class ModelStatusPanelComponent {
     })
   }
 
-  setChannel(channel: "beta" | "ai-gilde" | "normal" | "external") {
+  setChannel(channel: "beta" | "ai-gilde" | "normal" | "external" | "raitec-customer") {
     if (this.promoting() || this.savingProvider()) return
     if (this.channel() === channel) return
     this.channel.set(channel)
@@ -293,11 +293,13 @@ export class ModelStatusPanelComponent {
   }
 
   async syncPolicy() {
+    const channel = this.channel()
+    if (channel !== "external" && channel !== "raitec-customer") return
     this.savingProvider.set(true)
     this.error.set(null)
     this.success.set(null)
     try {
-      await this.api.syncExternalPolicy()
+      await this.api.syncExternalPolicy(channel)
       await Promise.all([this.providerSettings.refetch(), this.modelCards.refetch()])
       this.success.set("Modellvorgaben aus Normal übernommen.")
     } catch (error) {
@@ -447,7 +449,7 @@ export class ModelStatusPanelComponent {
 
   async promote(model: string) {
     const channel = this.channel()
-    if (channel === "beta" || channel === "external") return
+    if (channel !== "ai-gilde" && channel !== "normal") return
     this.promoting.set(model)
     this.error.set(null)
     this.success.set(null)
@@ -540,6 +542,7 @@ export class ModelStatusPanelComponent {
   }
 
   channelLabel() {
+    if (this.channel() === "raitec-customer") return "Raitec-Kunde"
     if (this.channel() === "external") return "Extern"
     return this.channel() === "ai-gilde" ? "AI Gilde" : this.channel() === "normal" ? "Normal" : "Beta"
   }

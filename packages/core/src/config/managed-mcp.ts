@@ -69,7 +69,7 @@ export async function readStore(
   init: RequestInit = {},
   config?: unknown,
 ): Promise<Mcp.StoreItem[]> {
-  if (HttpProxy.externalBuild) return []
+  if (HttpProxy.customerUpdater) return []
   const response = await fetchFn(storeUrl(config), { ...init, signal: AbortSignal.timeout(3000) })
     .then(async (response) => (response.ok ? await response.json() : []))
     .catch(() => [])

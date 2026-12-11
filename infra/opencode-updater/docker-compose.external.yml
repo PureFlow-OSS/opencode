@@ -4,6 +4,7 @@ services:
     environment:
       UpdaterInternalLiteLLMBaseUrl: ${OPENCODE_INTERNAL_LITELLM_URL:-https://proxy-int.aifactory.at}
       UpdaterExternal__Enabled: "true"
+      UpdaterExternal__RaitecTeamId: ${OPENCODE_RAITEC_LITELLM_TEAM_ID:-}
       UpdaterExternal__TeamId: ${OPENCODE_EXTERNAL_LITELLM_TEAM_ID:-}
       UpdaterExternal__LiteLLM__BaseUrl: https://proxy.aifactory.at
       UpdaterExternal__LiteLLM__ApiKey: ${OPENCODE_EXTERNAL_LITELLM_CATALOG_KEY:-}

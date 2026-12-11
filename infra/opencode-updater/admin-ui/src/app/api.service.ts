@@ -43,7 +43,7 @@ type FeedbackAttachment = {
   image: boolean
 }
 
-export type ReleaseChannel = "beta" | "ai-gilde" | "normal" | "external"
+export type ReleaseChannel = "beta" | "ai-gilde" | "normal" | "external" | "raitec-customer"
 
 type ModelChannel = ReleaseChannel
 
@@ -273,7 +273,7 @@ export class ApiService {
     return this.readJson<ReleaseStatus>(await this.request("/opencode/admin/releases/status", { cache: "no-store" }))
   }
 
-  async uploadRelease(payload: { archive: File; notes?: string; channel: "beta" | "external" }) {
+  async uploadRelease(payload: { archive: File; notes?: string; channel: "beta" | "external" | "raitec-customer" }) {
     const form = new FormData()
     form.set("archive", payload.archive)
     if (payload.notes) form.set("notes", payload.notes)
@@ -393,8 +393,8 @@ export class ApiService {
     )
   }
 
-  async syncExternalPolicy() {
-    await this.request("/opencode/admin/provider-settings/sync-external", { method: "POST" })
+  async syncExternalPolicy(channel: "external" | "raitec-customer") {
+    await this.request(`/opencode/admin/provider-settings/sync-external?channel=${channel}`, { method: "POST" })
   }
 
   async syncModelCards(channel: ModelChannel) {
@@ -460,11 +460,11 @@ export class ApiService {
     )
   }
 
-  async listMcps(channel: "normal" | "beta" | "external") {
+  async listMcps(channel: "normal" | "beta" | "external" | "raitec-customer") {
     return this.readJson<Record<string, McpConfig>>(await this.request(`/opencode/admin/mcp?channel=${channel}`))
   }
 
-  async saveMcp(channel: "normal" | "beta" | "external", name: string, config: McpConfig) {
+  async saveMcp(channel: "normal" | "beta" | "external" | "raitec-customer", name: string, config: McpConfig) {
     return this.readJson<{ name: string; config: McpConfig }>(
       await this.request(`/opencode/admin/mcp/${encodeURIComponent(name)}?channel=${channel}`, {
         method: "PUT",
@@ -474,7 +474,7 @@ export class ApiService {
     )
   }
 
-  async deleteMcp(channel: "normal" | "beta" | "external", name: string) {
+  async deleteMcp(channel: "normal" | "beta" | "external" | "raitec-customer", name: string) {
     const response = await this.request(`/opencode/admin/mcp/${encodeURIComponent(name)}?channel=${channel}`, {
       method: "DELETE",
     })

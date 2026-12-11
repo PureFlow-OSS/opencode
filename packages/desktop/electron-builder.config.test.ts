@@ -117,6 +117,17 @@ test.each([
   })
 })
 
+test("Raitec customer uses the corporate installer and a dedicated public feed", () => {
+  withEnvironment({ OPENCODE_RAITEC_CUSTOMER_BUILD: "1" }, () => {
+    const config = load("prod", "windows-x64")
+    expect(config.appId).toBe("ai.opencode.desktop")
+    expect(config.artifactName).toBe("opencode-raitec-customer-${os}-${arch}.${ext}")
+    expect(config.publish).toMatchObject({ url: "https://opencode.aifactory.at/opencode/raitec-customer/feed" })
+    expect(config.nsis).toMatchObject({ perMachine: false, oneClick: false, allowToChangeInstallationDirectory: false })
+    expect(config.nsis?.include).toEndWith("installer.nsh")
+  })
+})
+
 test("external Windows installer uses its own feed and allows a custom installation path", () => {
   withEnvironment({ OPENCODE_EXTERNAL_BUILD: "1" }, () => {
     const config = load("prod", "windows-x64")

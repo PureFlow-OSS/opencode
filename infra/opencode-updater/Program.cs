@@ -92,6 +92,7 @@ var app = builder.Build();
 
 app.UseCors();
 app.UseExternalDelivery();
+app.UseRouting();
 app.UseUpdaterAdminAuthentication();
 
 app.Use(async (context, next) =>
@@ -233,6 +234,7 @@ app.MapGet("/opencode/admin/releases/status", async (
     feed.Status(UpdaterChannel.AiGilde, channelState, releases),
     feed.Status(UpdaterChannel.Normal, channelState, releases),
     feed.Status(UpdaterChannel.External, channelState, releases),
+    feed.Status(UpdaterChannel.RaitecCustomer, channelState, releases),
   };
   return Results.Json(new
   {
@@ -317,7 +319,7 @@ app.MapGet("/opencode/admin/client-versions", async (
   return Results.Json(new
   {
     clients = await versions.ListAsync(cancellationToken),
-    channels = new[] { UpdaterChannel.Normal, UpdaterChannel.Beta, UpdaterChannel.AiGilde, UpdaterChannel.External }.Select(channel => new
+    channels = new[] { UpdaterChannel.Normal, UpdaterChannel.Beta, UpdaterChannel.AiGilde, UpdaterChannel.External, UpdaterChannel.RaitecCustomer }.Select(channel => new
     {
       channel = UpdaterChannelInfo.Name(channel),
       version = feed.TryReadVersionFromLatestYml(channel),
@@ -427,9 +429,10 @@ app.MapPost("/opencode/admin/releases/upload", async (
   {
     "" or "beta" => UpdaterChannel.Beta,
     "external" => UpdaterChannel.External,
+    "raitec-customer" => UpdaterChannel.RaitecCustomer,
     _ => (UpdaterChannel?)null,
   };
-  if (channel is null) return Results.BadRequest(new { error = "Upload channel must be beta or external" });
+  if (channel is null) return Results.BadRequest(new { error = "Upload channel must be beta, external, or raitec-customer" });
 
   var form = await request.ReadFormAsync(request.HttpContext.RequestAborted);
   var file = form.Files.GetFile("archive");
@@ -459,8 +462,9 @@ app.MapPost("/opencode/admin/releases/upload", async (
   }
 
   await ExtractZipToDirectoryAsync(zipPath, staging, request.HttpContext.RequestAborted);
-  var customer = File.Exists(Path.Combine(staging, ExternalDelivery.PackageMarker));
-  if (customer != (channel == UpdaterChannel.External))
+  var external = File.Exists(Path.Combine(staging, ExternalDelivery.PackageMarker));
+  var raitec = File.Exists(Path.Combine(staging, ExternalDelivery.RaitecPackageMarker));
+  if (external != (channel == UpdaterChannel.External) || raitec != (channel == UpdaterChannel.RaitecCustomer))
     return Results.BadRequest(new { error = "The ZIP build profile does not match the selected release channel" });
   var error = LocalFeed.Validate(staging, version);
   if (error is not null)
@@ -526,7 +530,7 @@ app.MapPost("/opencode/admin/releases/{id}/promote", async (
 app.MapPost("/opencode/admin/releases/{channel}/stop", async (string channel, UpdaterChannelStateStore channelState) =>
 {
   if (UpdaterChannelInfo.TryParse(channel) is not { } selected)
-    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, or external" });
+    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
   await channelState.SetStoppedAsync(selected, true);
   return Results.Ok(new { channel, stopped = true });
 });
@@ -534,7 +538,7 @@ app.MapPost("/opencode/admin/releases/{channel}/stop", async (string channel, Up
 app.MapPost("/opencode/admin/releases/{channel}/clear", async (string channel, UpdaterChannelStateStore channelState) =>
 {
   if (UpdaterChannelInfo.TryParse(channel) is not { } selected)
-    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, or external" });
+    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
   await channelState.SetStoppedAsync(selected, false);
   return Results.Ok(new { channel, stopped = false });
 });
@@ -569,9 +573,9 @@ app.MapGet("/opencode/admin/modelcards", async (
 ) =>
 {
   if (UpdaterChannelInfo.TryParse(channel) is not { } selectedChannel)
-    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, or external" });
+    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
   var config = await configStore.LoadUpdaterOptionsAsync(selectedChannel, context.RequestAborted);
-  if (selectedChannel == UpdaterChannel.External)
+  if (selectedChannel.IsCustomer())
     modelCards = context.RequestServices.GetRequiredKeyedService<ModelCardStore>("external");
   var cards = modelCards.BuildSnapshot(selectedChannel is UpdaterChannel.Beta or UpdaterChannel.AiGilde, config.ProviderConfig);
   return Results.Json(new
@@ -589,7 +593,7 @@ app.MapGet("/opencode/admin/modelcards", async (
 
 app.MapPost("/opencode/admin/modelcards/sync", async (string? channel, ModelCardStore modelCards, HttpContext context) =>
 {
-  if (UpdaterChannelInfo.TryParse(channel) == UpdaterChannel.External)
+  if (UpdaterChannelInfo.TryParse(channel) is { } catalogChannel && catalogChannel.IsCustomer())
     modelCards = context.RequestServices.GetRequiredKeyedService<ModelCardStore>("external");
   var synced = await modelCards.SyncAsync(context.RequestAborted, force: true);
   var (source, syncedAt, count) = modelCards.GetSyncInfo();
@@ -604,9 +608,9 @@ app.MapGet("/opencode/admin/model-limits/report", async (
 ) =>
 {
   if (UpdaterChannelInfo.TryParse(channel) is not { } selectedChannel)
-    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, or external" });
+    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
   var config = await configStore.LoadUpdaterOptionsAsync(selectedChannel, context.RequestAborted);
-  if (selectedChannel == UpdaterChannel.External)
+  if (selectedChannel.IsCustomer())
     modelCards = context.RequestServices.GetRequiredKeyedService<ModelCardStore>("external");
   var limits = config.ProviderConfig.AiFactory.ModelLimits
     .Select((rule) =>
@@ -641,14 +645,16 @@ app.MapPost("/opencode/admin/model-limits/cleanup", async (
     .ToArray();
   if (patterns.Length == 0) return Results.BadRequest(new { error = "No removable patterns provided" });
   if (UpdaterChannelInfo.TryParse(channel) is not { } selectedChannel)
-    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, or external" });
+    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
   var removed = await configStore.RemoveModelPatternsAsync(selectedChannel, patterns, context.RequestAborted);
   return Results.Json(new { channel = UpdaterChannelName(selectedChannel), removed, patterns });
 });
 
-app.MapPost("/opencode/admin/provider-settings/sync-external", async (UpdaterConfigStore configStore, CancellationToken cancellationToken) =>
+app.MapPost("/opencode/admin/provider-settings/sync-external", async (string? channel, UpdaterConfigStore configStore, CancellationToken cancellationToken) =>
 {
-  await configStore.SyncExternalPolicyAsync(cancellationToken);
+  var target = channel is null ? UpdaterChannel.External : UpdaterChannelInfo.TryParse(channel);
+  if (target is not { } customer || !customer.IsCustomer()) return Results.BadRequest(new { error = "Customer channel required" });
+  await configStore.SyncExternalPolicyAsync(customer, cancellationToken);
   return Results.NoContent();
 });
 
@@ -659,7 +665,7 @@ app.MapGet("/opencode/admin/provider-settings", async (
 ) =>
 {
   if (UpdaterChannelInfo.TryParse(channel) is not { } selectedChannel)
-    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, or external" });
+    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
   var config = await configStore.LoadUpdaterOptionsAsync(selectedChannel, context.RequestAborted);
   return Results.Json(ProviderDefaults.Read(config.ProviderConfig));
 });
@@ -674,7 +680,7 @@ app.MapPut("/opencode/admin/provider-settings", async (
   if (ProviderDefaults.Validate(settings) is { } error)
     return Results.BadRequest(new { error });
   if (UpdaterChannelInfo.TryParse(channel) is not { } selectedChannel)
-    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, or external" });
+    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
   return Results.Json(await configStore.SaveProviderSettingsAsync(
     selectedChannel,
     settings,
@@ -694,7 +700,7 @@ app.MapPut("/opencode/admin/model-settings", async (
   if (string.IsNullOrWhiteSpace(model)) return Results.BadRequest(new { error = "Model is required" });
   if (settings.Context is < 0 || settings.Output is < 0)
     return Results.BadRequest(new { error = "Context and output must be positive" });
-  if (UpdaterChannelInfo.TryParse(channel) == UpdaterChannel.External)
+  if (UpdaterChannelInfo.TryParse(channel) is { } catalogChannel && catalogChannel.IsCustomer())
     modelCards = context.RequestServices.GetRequiredKeyedService<ModelCardStore>("external");
   await modelCards.SyncAsync(context.RequestAborted);
   var maxInputTokens = modelCards.GetMaxInputTokens(model);
@@ -709,7 +715,7 @@ app.MapPut("/opencode/admin/model-settings", async (
   settings.DefaultReasoningVariant = settings.Reasoning == true ? settings.DefaultReasoningVariant : null;
 
   if (UpdaterChannelInfo.TryParse(channel) is not { } selectedChannel)
-    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, or external" });
+    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
   var result = await configStore.SaveModelSettingsAsync(model, selectedChannel, settings, context.RequestAborted);
   return Results.Json(result);
 });
@@ -744,8 +750,8 @@ app.MapPost("/opencode/admin/model-settings/sync-context", async (
 {
   if (string.IsNullOrWhiteSpace(model)) return Results.BadRequest(new { error = "Model is required" });
   if (UpdaterChannelInfo.TryParse(channel) is not { } selectedChannel)
-    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, or external" });
-  if (UpdaterChannelInfo.TryParse(channel) == UpdaterChannel.External)
+    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
+  if (UpdaterChannelInfo.TryParse(channel) is { } catalogChannel && catalogChannel.IsCustomer())
     modelCards = context.RequestServices.GetRequiredKeyedService<ModelCardStore>("external");
   await modelCards.SyncAsync(context.RequestAborted);
   var maxInputTokens = modelCards.GetMaxInputTokens(model);
@@ -766,7 +772,7 @@ app.MapDelete("/opencode/admin/model-settings", async (
 ) =>
 {
   if (UpdaterChannelInfo.TryParse(channel) is not { } selectedChannel)
-    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, or external" });
+    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
   return await configStore.RemoveModelSettingsAsync(model, selectedChannel, context.RequestAborted)
     ? Results.NoContent()
     : Results.NotFound();
@@ -778,7 +784,7 @@ app.MapGet("/opencode/version", async (HttpRequest request, UpdaterRolloutResolv
 {
   var rollout = await rolloutResolver.ResolveAsync(request, request.HttpContext.RequestAborted);
   await rolloutResolver.RecordClientVersionAsync(request, rollout, UpdateClientVersion(request), request.HttpContext.RequestAborted);
-  if (await request.HttpContext.RequestServices.GetRequiredService<UpdaterChannelStateStore>().IsStoppedAsync(rollout.Channel) || rollout.Channel == UpdaterChannel.External && rollout.Version == "0.0.0")
+  if (await request.HttpContext.RequestServices.GetRequiredService<UpdaterChannelStateStore>().IsStoppedAsync(rollout.Channel) || rollout.Channel.IsCustomer() && rollout.Version == "0.0.0")
   {
     MarkDeliveryStopped(request.HttpContext.Response);
     return Results.Text(UpdateClientVersion(request) ?? "0.0.0", "text/plain");
@@ -789,7 +795,7 @@ app.MapGet("/opencode/version", async (HttpRequest request, UpdaterRolloutResolv
 app.MapGet("/opencode/url", async (HttpRequest request, UpdaterRolloutResolver rolloutResolver) =>
 {
   var rollout = await rolloutResolver.ResolveAsync(request, request.HttpContext.RequestAborted);
-  if (await request.HttpContext.RequestServices.GetRequiredService<UpdaterChannelStateStore>().IsStoppedAsync(rollout.Channel) || rollout.Channel == UpdaterChannel.External && rollout.Version == "0.0.0")
+  if (await request.HttpContext.RequestServices.GetRequiredService<UpdaterChannelStateStore>().IsStoppedAsync(rollout.Channel) || rollout.Channel.IsCustomer() && rollout.Version == "0.0.0")
     MarkDeliveryStopped(request.HttpContext.Response);
   return Results.Text(BuildFeedUrl(rollout, request), "text/plain");
 });
@@ -797,7 +803,7 @@ app.MapGet("/opencode/url", async (HttpRequest request, UpdaterRolloutResolver r
 app.MapGet("/opencode/config", async (HttpRequest request, UpdaterRolloutResolver rolloutResolver) =>
 {
   var rollout = await rolloutResolver.ResolveAsync(request, request.HttpContext.RequestAborted);
-  var stopped = request.HttpContext.RequestServices.GetRequiredService<UpdaterChannelStateStore>().IsStopped(rollout.Channel) || rollout.Channel == UpdaterChannel.External && rollout.Version == "0.0.0";
+  var stopped = request.HttpContext.RequestServices.GetRequiredService<UpdaterChannelStateStore>().IsStopped(rollout.Channel) || rollout.Channel.IsCustomer() && rollout.Version == "0.0.0";
   if (stopped) MarkDeliveryStopped(request.HttpContext.Response);
   return Results.Json(new
   {
@@ -823,7 +829,7 @@ app.MapGet("/opencode/latest.json", async (HttpContext context, LocalFeed feed, 
 app.MapGet("/opencode/changelog.md", async (HttpContext context, LocalFeed feed, UpdaterRolloutResolver rolloutResolver) =>
 {
   var rollout = await rolloutResolver.ResolveAsync(context.Request, context.RequestAborted);
-  if (rollout.Channel == UpdaterChannel.External && context.RequestServices.GetRequiredService<UpdaterChannelStateStore>().IsStopped(rollout.Channel)) return Results.NotFound();
+  if (rollout.Channel.IsCustomer() && context.RequestServices.GetRequiredService<UpdaterChannelStateStore>().IsStopped(rollout.Channel)) return Results.NotFound();
   if (feed.TryGet("changelog.md", rollout.Channel, out var local)) return await LocalFileAsync(context, local);
   if (rollout.IsBeta && feed.TryGet("changelog.md", UpdaterChannel.Normal, out var stable)) return await LocalFileAsync(context, stable);
   return Results.NotFound();
@@ -871,7 +877,7 @@ app.MapDelete("/opencode/admin/plugin-store/{name}", async (string name, PluginS
 app.MapGet("/opencode/admin/mcp", async (string? channel, UpdaterConfigStore configStore, McpConfigStore mcps, CancellationToken cancellationToken) =>
 {
   if (UpdaterChannelInfo.TryParse(channel) is not { } selectedChannel)
-    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, or external" });
+    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
   var options = await configStore.LoadUpdaterOptionsAsync(selectedChannel, cancellationToken);
   var items = await mcps.ApplyAsync(options.ProviderConfig.Mcp, UpdaterChannelName(selectedChannel), cancellationToken);
   return Results.Json(items.OrderBy((item) => item.Key).ToDictionary((item) => item.Key, (item) => item.Value));
@@ -882,7 +888,7 @@ app.MapPut("/opencode/admin/mcp/{name}", async (string name, string? channel, Mc
   var error = McpConfigStore.Validate(name, body);
   if (error is not null) return Results.BadRequest(new { error });
   if (UpdaterChannelInfo.TryParse(channel) is not { } selectedChannel)
-    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, or external" });
+    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
   if (selectedChannel == UpdaterChannel.External) body.UseHttpProxy = false;
   await mcps.SetAsync(UpdaterChannelName(selectedChannel), name, body, cancellationToken);
   return Results.Ok(new { name = name.Trim(), config = body });
@@ -892,7 +898,7 @@ app.MapDelete("/opencode/admin/mcp/{name}", async (string name, string? channel,
 {
   if (string.IsNullOrWhiteSpace(name)) return Results.BadRequest(new { error = "MCP name is required" });
   if (UpdaterChannelInfo.TryParse(channel) is not { } selectedChannel)
-    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, or external" });
+    return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
   await mcps.DeleteAsync(UpdaterChannelName(selectedChannel), name, cancellationToken);
   return Results.NoContent();
 });
@@ -923,7 +929,7 @@ app.MapGet("/opencode/modelcards.json", async (HttpRequest request, UpdaterRollo
   var rollout = await rolloutResolver.ResolveAsync(request, request.HttpContext.RequestAborted);
   var providerConfig = ApplyReasoningSettings(rollout.Options.ProviderConfig);
   var services = request.HttpContext.RequestServices;
-  var cards = rollout.Channel == UpdaterChannel.External
+  var cards = rollout.Channel.IsCustomer()
     ? await services.GetRequiredKeyedService<ModelCardStore>("external").BuildExternalSnapshotAsync(
         request.Headers[ExternalDelivery.KeyHeader].ToString().Trim(), providerConfig, request.HttpContext.RequestAborted)
     : services.GetRequiredService<ModelCardStore>().BuildSnapshot(rollout.IsBeta, providerConfig, includeHidden: false);
@@ -961,7 +967,7 @@ app.MapGet("/opencode/feed/{**asset}", async (HttpContext context, LocalFeed fee
     return Results.Json(new { error = "Release delivery is stopped" }, statusCode: StatusCodes.Status503ServiceUnavailable);
   }
 
-  if (rollout.Channel == UpdaterChannel.External && resolvedAsset == ExternalDelivery.PackageMarker) return Results.NotFound();
+  if (rollout.Channel.IsCustomer() && resolvedAsset is ExternalDelivery.PackageMarker or ExternalDelivery.RaitecPackageMarker) return Results.NotFound();
   if (feed.TryGet(resolvedAsset, rollout.Channel, out var local)) return await LocalFileAsync(context, local);
   return Results.NotFound();
 });
@@ -1011,7 +1017,9 @@ static string GetPublicBaseUrl(UpdaterOptions options, HttpRequest request)
 
 static string BuildFeedUrl(UpdaterRollout rollout, HttpRequest request)
 {
-  var baseUrl = $"{GetPublicBaseUrl(rollout.Options, request).TrimEnd('/')}/opencode/feed";
+  var baseUrl = rollout.Channel.IsCustomer()
+    ? $"{ExternalDelivery.BaseUrl(rollout.Channel)}/feed"
+    : $"{GetPublicBaseUrl(rollout.Options, request).TrimEnd('/')}/opencode/feed";
   return rollout.IsBeta && !string.IsNullOrWhiteSpace(rollout.ChannelToken)
     ? $"{baseUrl}?beta={rollout.ChannelToken}"
     : baseUrl;
@@ -1244,6 +1252,9 @@ static async Task EnsureAdminTablesAsync(DbConnection connection, IWebHostEnviro
     CREATE UNIQUE INDEX IF NOT EXISTS UpdaterReleases_ExternalVersion
     ON UpdaterReleases (Version)
     WHERE Channel = 'external';
+    CREATE UNIQUE INDEX IF NOT EXISTS UpdaterReleases_RaitecVersion
+    ON UpdaterReleases (Version)
+    WHERE Channel = 'raitec-customer';
 
     CREATE TABLE IF NOT EXISTS UpdaterMcpConfigs (
       Channel TEXT NOT NULL,
@@ -1320,15 +1331,18 @@ sealed record UpdaterRollout(UpdaterOptions Options, string Version, UpdaterChan
   public bool IsBeta => Channel is UpdaterChannel.Beta or UpdaterChannel.AiGilde;
 }
 
-enum UpdaterChannel { Normal, AiGilde, Beta, External }
+enum UpdaterChannel { Normal, AiGilde, Beta, External, RaitecCustomer }
 
 static class UpdaterChannelInfo
 {
+  public static bool IsCustomer(this UpdaterChannel channel) => channel is UpdaterChannel.External or UpdaterChannel.RaitecCustomer;
+
   public static string Name(UpdaterChannel channel) => channel switch
   {
     UpdaterChannel.Beta => "beta",
     UpdaterChannel.AiGilde => "ai-gilde",
     UpdaterChannel.External => "external",
+    UpdaterChannel.RaitecCustomer => "raitec-customer",
     _ => "normal",
   };
 
@@ -1338,6 +1352,7 @@ static class UpdaterChannelInfo
     "beta" => UpdaterChannel.Beta,
     "ai-gilde" => UpdaterChannel.AiGilde,
     "external" => UpdaterChannel.External,
+    "raitec-customer" => UpdaterChannel.RaitecCustomer,
     _ => null,
   };
 
@@ -2025,13 +2040,13 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
     }
   }
 
-  public async Task SyncExternalPolicyAsync(CancellationToken cancellationToken)
+  public async Task SyncExternalPolicyAsync(UpdaterChannel channel, CancellationToken cancellationToken)
   {
     await gate.WaitAsync(cancellationToken);
     try
     {
       var source = GetObject(GetObject(await LoadChannelAsync(UpdaterChannel.Normal, cancellationToken), "Updater"), "ProviderConfig");
-      var target = await LoadChannelAsync(UpdaterChannel.External, cancellationToken);
+      var target = await LoadChannelAsync(channel, cancellationToken);
       var provider = GetObject(GetObject(target, "Updater"), "ProviderConfig");
       foreach (var field in new[] { "model", "small_model", "agents", "compaction" })
         CopyPolicyField(source, provider, field);
@@ -2039,7 +2054,7 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
       var targetFactory = GetObject(provider, "aifactory");
       foreach (var field in new[] { "model_limits", "model_visibility" })
         CopyPolicyField(sourceFactory, targetFactory, field);
-      await SaveAsync(target, UpdaterChannel.External, cancellationToken);
+      await SaveAsync(target, channel, cancellationToken);
     }
     finally { gate.Release(); }
   }
@@ -2161,7 +2176,7 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
     var root = await LoadChannelAsync(channel, cancellationToken);
     var updater = root["Updater"] as JsonObject ?? new JsonObject();
     var options = JsonSerializer.Deserialize<UpdaterOptions>(updater.ToJsonString(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new UpdaterOptions();
-    if (channel == UpdaterChannel.External)
+    if (channel.IsCustomer())
     {
       options.Version = "0.0.0";
       options.PublicBaseUrl = ExternalDelivery.PublicBaseUrl;
@@ -2268,12 +2283,13 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
       UpdaterChannel.Beta => "appsettings.beta.json",
       UpdaterChannel.AiGilde => "appsettings.ai-gilde.json",
       UpdaterChannel.External => "appsettings.external.json",
+      UpdaterChannel.RaitecCustomer => "appsettings.raitec-customer.json",
       _ => "appsettings.json",
     };
     var path = Path.Combine(environment.ContentRootPath, file);
     // Existing installations may bind-mount this file. Otherwise use the persistent
     // data volume, so a newly configured third stage survives container recreation.
-    return (channel is UpdaterChannel.AiGilde or UpdaterChannel.External) && !File.Exists(path)
+    return (channel == UpdaterChannel.AiGilde || channel.IsCustomer()) && !File.Exists(path)
       ? Path.Combine(environment.ContentRootPath, "data", file)
       : path;
   }
@@ -2730,11 +2746,11 @@ sealed class UpdaterRolloutResolver(
 {
   public async Task<UpdaterRollout> ResolveAsync(HttpRequest request, CancellationToken cancellationToken)
   {
-    if (ExternalDelivery.IsExternal(request.HttpContext))
+    if (ExternalDelivery.Channel(request.HttpContext) is { } customer)
     {
-      var external = await configStore.LoadUpdaterOptionsAsync(UpdaterChannel.External, cancellationToken);
-      external.Version = feed.TryReadVersionFromLatestYml(UpdaterChannel.External) ?? "0.0.0";
-      return new UpdaterRollout(external, external.Version, UpdaterChannel.External);
+      var external = await configStore.LoadUpdaterOptionsAsync(customer, cancellationToken);
+      external.Version = feed.TryReadVersionFromLatestYml(customer) ?? "0.0.0";
+      return new UpdaterRollout(external, external.Version, customer);
     }
     var stable = await configStore.LoadUpdaterOptionsAsync(UpdaterChannel.Normal, cancellationToken);
     if (request.Query.TryGetValue("beta", out var queryBeta) && queryBeta.Count > 0)
@@ -2823,7 +2839,7 @@ sealed class UpdaterRolloutResolver(
 
   public async Task RecordClientVersionAsync(HttpRequest request, UpdaterRollout rollout, string? version, CancellationToken cancellationToken)
   {
-    if (rollout.Channel == UpdaterChannel.External || version is null || version.Length > 128) return;
+    if (rollout.Channel.IsCustomer() || version is null || version.Length > 128) return;
     try
     {
       var beta = await configStore.LoadBetaOptionsAsync(cancellationToken);

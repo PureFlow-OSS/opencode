@@ -195,7 +195,7 @@ export const AiFactoryPlugin = define({
 })
 
 function configuredBaseURL(settings: Config.Corporate) {
-  if (HttpProxy.externalBuild) return HttpProxy.externalGateway
+  if (HttpProxy.customerUpdater) return HttpProxy.externalGateway
   const provider = record(record(settings.providers).aifactory)
   const configured = record(provider.settings ?? provider.options).baseURL
   const host =

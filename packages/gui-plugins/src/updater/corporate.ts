@@ -19,7 +19,7 @@ export type CorporateSettings = {
 }
 
 export function corporateBaseUrl(settings: CorporateSettings) {
-  if (HttpProxy.externalBuild) return HttpProxy.externalUpdater
+  if (HttpProxy.customerUpdater) return HttpProxy.customerUpdater
   return (settings.updater?.trim() || embeddedBaseUrl() || DEFAULT_BASE_URL).replace(/\/+$/, "")
 }
 
@@ -76,7 +76,7 @@ export async function fetchCorporateValue(url: string, options: { headers?: Head
   const response = await (options.fetchFn ?? HttpProxy.fetch)(url, {
     cache: "no-store",
     headers: options.headers,
-    ...(HttpProxy.externalBuild ? { redirect: "error" } : {}),
+    ...(HttpProxy.customerUpdater ? { redirect: "error" } : {}),
   }).catch((cause) => {
     throw new Error(`Update server request failed for ${url}: ${message(cause)}`, { cause })
   })

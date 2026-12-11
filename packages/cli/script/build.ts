@@ -225,6 +225,7 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
       OPENCODE_VERSION: `'${Script.version}'`,
       OPENCODE_CLI_NAME: "'opencode'",
       OPENCODE_CHANNEL: JSON.stringify(process.env.OPENCODE_EXTERNAL_BUILD === "1" ? "external" : Script.channel),
+      OPENCODE_RAITEC_CUSTOMER_BUILD: JSON.stringify(process.env.OPENCODE_RAITEC_CUSTOMER_BUILD === "1"),
       OPENCODE_EXTERNAL_BUILD: JSON.stringify(process.env.OPENCODE_EXTERNAL_BUILD === "1"),
       OPENCODE_UPDATE_BASE_URL: JSON.stringify(
         process.env.OPENCODE_UPDATE_BASE_URL?.trim() || "http://10.53.7.23/opencode",

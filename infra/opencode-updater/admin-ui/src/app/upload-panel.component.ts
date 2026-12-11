@@ -24,6 +24,7 @@ import { ApiService, ReleaseChannel, ReleaseChannelStatus } from "./api.service"
           <select name="channel" [disabled]="uploading()">
             <option value="beta">Beta</option>
             <option value="external">External (customer build)</option>
+            <option value="raitec-customer">Raitec-Kunde</option>
           </select>
         </label>
         <label>
@@ -63,7 +64,7 @@ export class UploadPanelComponent {
     queryFn: () => this.api.listReleaseStatus(),
   }))
   readonly uploadMutation = injectMutation(() => ({
-    mutationFn: (payload: { archive: File; notes?: string; channel: "beta" | "external" }) => this.api.uploadRelease(payload),
+    mutationFn: (payload: { archive: File; notes?: string; channel: "beta" | "external" | "raitec-customer" }) => this.api.uploadRelease(payload),
   }))
   readonly statusText = signal("")
   readonly statusError = signal("")
@@ -92,6 +93,7 @@ export class UploadPanelComponent {
     if (channel === "ai-gilde") return "AI-Gilde"
     if (channel === "beta") return "Beta"
     if (channel === "external") return "External"
+    if (channel === "raitec-customer") return "Raitec-Kunde"
     return "Normal"
   }
 
@@ -106,7 +108,8 @@ export class UploadPanelComponent {
     const archive = form.elements.namedItem("archive") as HTMLInputElement
     const file = archive.files?.[0]
     if (!file || this.uploading()) return
-    const channel = (form.elements.namedItem("channel") as HTMLSelectElement).value === "external" ? "external" : "beta"
+    const selected = (form.elements.namedItem("channel") as HTMLSelectElement).value
+    const channel = selected === "external" || selected === "raitec-customer" ? selected : "beta"
     const notes = (form.elements.namedItem("notes") as HTMLTextAreaElement).value
     this.statusText.set("Uploading…")
     this.statusError.set("")

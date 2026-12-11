@@ -18,7 +18,7 @@ export function serviceBuildID(buildID: string | undefined, updater: string | un
 }
 
 export function fromProcess() {
-  if (HttpProxy.externalBuild) return { OPENCODE_UPDATE_BASE_URL: HttpProxy.externalUpdater }
+  if (HttpProxy.customerUpdater) return { OPENCODE_UPDATE_BASE_URL: HttpProxy.customerUpdater }
   return make({
     runtime: process.env.OPENCODE_UPDATE_BASE_URL,
     // SAFETY: the build replaces this string constant, while direct source tests have no binding to read.

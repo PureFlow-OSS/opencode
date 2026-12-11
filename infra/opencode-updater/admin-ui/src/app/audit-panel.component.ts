@@ -134,6 +134,7 @@ export class AuditPanelComponent {
     if (channel === "ai-gilde") return "AI-Gilde"
     if (channel === "beta") return "Beta"
     if (channel === "external") return "External"
+    if (channel === "raitec-customer") return "Raitec-Kunde"
     return "Normal"
   }
 

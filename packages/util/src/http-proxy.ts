@@ -11,7 +11,13 @@ const internalHosts = ["10.53.7.23", "ai.proxy01.ksq.at", "proxy-int.aifactory.a
 
 declare const OPENCODE_EXTERNAL_BUILD: boolean | undefined
 export const externalBuild = typeof OPENCODE_EXTERNAL_BUILD !== "undefined" && OPENCODE_EXTERNAL_BUILD
-export const externalUpdater = "https://opencode.aifactory.at/opencode"
+declare const OPENCODE_RAITEC_CUSTOMER_BUILD: boolean | undefined
+const raitecCustomer = typeof OPENCODE_RAITEC_CUSTOMER_BUILD !== "undefined" && OPENCODE_RAITEC_CUSTOMER_BUILD
+export const customerUpdater = raitecCustomer
+  ? "https://opencode.aifactory.at/opencode/raitec-customer"
+  : externalBuild
+    ? "https://opencode.aifactory.at/opencode"
+    : undefined
 export const externalGateway = "https://proxy.aifactory.at/v1"
 
 export function configure(input: {

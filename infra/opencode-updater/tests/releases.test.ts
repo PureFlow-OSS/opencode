@@ -22,10 +22,10 @@ test("publishes durable staged releases without feedback and rolls back failed p
     port: 0,
     fetch(request) {
       const key = request.headers.get("authorization")
-      if (key !== "Bearer customer-key" && key !== "Bearer other-team-key") return new Response(null, { status: 401 })
+      if (key !== "Bearer customer-key" && key !== "Bearer other-team-key" && key !== "Bearer raitec-key") return new Response(null, { status: 401 })
       if (new URL(request.url).pathname === "/v1/models")
         return Response.json({ data: [{ id: "customer-model", max_input_tokens: 10000 }] })
-      return Response.json({ info: { team_id: key === "Bearer customer-key" ? "customer-team" : "other-team" } })
+      return Response.json({ info: { team_id: key === "Bearer customer-key" ? "customer-team" : key === "Bearer raitec-key" ? "raitec-team" : "other-team" } })
     },
   })
   const reservation = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
@@ -52,7 +52,7 @@ test("publishes durable staged releases without feedback and rolls back failed p
         mcp: { private: { type: "remote", url: "http://internal.test/mcp", use_http_proxy: true } },
       },
     },
-    UpdaterExternal: { Enabled: true, TeamId: "customer-team", LiteLLM: { BaseUrl: externalGateway.url.origin } },
+    UpdaterExternal: { Enabled: true, TeamId: "customer-team", RaitecTeamId: "raitec-team", LiteLLM: { BaseUrl: externalGateway.url.origin } },
     UpdaterBeta: {
       Enabled: true,
       Users: ["beta-user"],
@@ -68,7 +68,7 @@ test("publishes durable staged releases without feedback and rolls back failed p
 param([string]$Root)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-foreach ($version in @('1.0.0','1.0.1','1.0.2','2.0.0')) {
+foreach ($version in @('1.0.0','1.0.1','1.0.2','2.0.0','2.1.0')) {
   $source = Join-Path $Root ('zip-' + $version)
   [System.IO.Directory]::CreateDirectory($source) | Out-Null
   $bytes = [System.Text.Encoding]::UTF8.GetBytes('installer-' + $version)
@@ -77,6 +77,7 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2','2.0.0')) {
   $yaml = "version: $version\nfiles:\n  - url: installer.exe\n    sha512: $hash\n    size: $($bytes.Length)\npath: installer.exe\nsha512: $hash\n"
   [System.IO.File]::WriteAllText((Join-Path $source 'latest.yml'), $yaml)
   if ($version -eq '1.0.2') { [System.IO.File]::Delete((Join-Path $source 'installer.exe')) }
+  if ($version -eq '2.1.0') { [System.IO.File]::WriteAllText((Join-Path $source 'opencode-raitec-customer-release'), 'raitec-customer') }
   if ($version -eq '2.0.0') { [System.IO.File]::WriteAllText((Join-Path $source 'opencode-external-release'), 'external') }
   [System.IO.Compression.ZipFile]::CreateFromDirectory($source, (Join-Path $Root ($version + '.zip')))
 }
@@ -189,8 +190,8 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2','2.0.0')) {
     }
     expect((await request(`/admin/releases/${release.id}/promote`, { method: "POST" })).status).toBe(200)
     const promoted = await status()
-    expect(promoted.channels.map((item: { channel: string }) => item.channel)).toEqual(["beta", "ai-gilde", "normal", "external"])
-    expect(promoted.channels.map((item: { version: string }) => item.version)).toEqual(["1.0.0", "1.0.0", "0.6.0", undefined])
+    expect(promoted.channels.map((item: { channel: string }) => item.channel)).toEqual(["beta", "ai-gilde", "normal", "external", "raitec-customer"])
+    expect(promoted.channels.map((item: { version: string }) => item.version)).toEqual(["1.0.0", "1.0.0", "0.6.0", undefined, undefined])
     expect(promoted.channels.slice(0, 3).every((item: { filesAvailable: boolean }) => item.filesAvailable)).toBe(true)
     expect(promoted.channels[3].filesAvailable).toBe(false)
     expect(await file(`${feed("beta")}/installer.exe`).text()).toBe("installer-1.0.0")
@@ -229,6 +230,24 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2','2.0.0')) {
     expect(config.aifactory.model_visibility).toEqual([{ pattern: "hidden", visible: false }])
     const cards = await (await external("/modelcards.json")).json()
     expect(cards.aifactory.models.map((model: { model: string }) => model.model)).toEqual(["customer-model"])
+    const raitec = "/raitec-customer"
+    expect((await external(raitec + "/admin/releases", "raitec-key")).status).toBe(404)
+    expect(await (await external(raitec + "/version", "raitec-key")).text()).toBe("1.0.0")
+    expect((await upload("2.0.0", "raitec-customer")).status).toBe(400)
+    expect((await upload("2.1.0", "external")).status).toBe(400)
+    expect((await upload("2.1.0", "raitec-customer")).status).toBe(200)
+    expect(await (await external(raitec + "/version", "raitec-key")).text()).toBe("2.1.0")
+    expect(await (await external("/version")).text()).toBe("2.0.0")
+    expect(await (await external(raitec + "/url", "raitec-key")).text()).toBe("https://opencode.aifactory.at/opencode/raitec-customer/feed")
+    expect(await (await external(raitec + "/feed/installer.exe", "raitec-key", { range: "bytes=10-" })).text()).toBe("2.1.0")
+    expect((await external(raitec + "/feed/installer.exe")).status).toBe(401)
+    expect((await external("/feed/installer.exe", "raitec-key")).status).toBe(401)
+    expect((await external(raitec + "/feed/opencode-raitec-customer-release", "raitec-key")).status).toBe(404)
+    expect((await request("/admin/provider-settings/sync-external?channel=raitec-customer", { method: "POST" })).status).toBe(204)
+    expect(await (await external(raitec + "/provider-config.json", "raitec-key")).json()).toMatchObject({ model: "customer-model", mcp: {} })
+    expect((await request("/admin/releases/raitec-customer/stop", { method: "POST" })).status).toBe(200)
+    expect(await (await external(raitec + "/version", "raitec-key")).text()).toBe("1.0.0")
+    expect(await (await external("/version")).text()).toBe("2.0.0")
     expect((await request("/admin/releases/external/stop", { method: "POST" })).status).toBe(200)
     expect(await (await external("/version")).text()).toBe("1.0.0")
     expect((await external("/feed/installer.exe")).status).toBe(503)

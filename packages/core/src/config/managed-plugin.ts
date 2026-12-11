@@ -9,7 +9,7 @@ import { Credential } from "../credential.js"
 import { ConfigManaged } from "./managed.js"
 
 export async function readStore(fetchFn: typeof fetch = HttpProxy.fetch, init: RequestInit = {}, config?: unknown) {
-  if (HttpProxy.externalBuild) return []
+  if (HttpProxy.customerUpdater) return []
   const response = await fetchFn(`${ConfigManaged.updateBaseUrl(config)}/plugin-store.json`, {
     ...init,
     signal: AbortSignal.timeout(3000),
