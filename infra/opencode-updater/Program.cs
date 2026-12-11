@@ -85,6 +85,7 @@ builder.Services.AddDbContext<FeedbackContext>(options =>
 builder.Services.AddSingleton<FeedbackKeyResolver>();
 builder.Services.AddSingleton<UpdaterAdminStore>();
 builder.Services.AddSingleton<UpdaterConfigStore>();
+builder.Services.AddSingleton<ExternalTeams>();
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
   options.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
@@ -102,6 +103,26 @@ app.UseCors();
 app.UseExternalDelivery();
 app.UseRouting();
 app.UseUpdaterAdminAuthentication();
+app.Use(async (context, next) =>
+{
+  var path = context.Request.Path;
+  var team = context.Request.Query["teamId"].ToString();
+  if (!string.IsNullOrEmpty(team) && (path.StartsWithSegments("/opencode/admin/modelcards")
+    || path.StartsWithSegments("/opencode/admin/provider-settings") || path.StartsWithSegments("/opencode/admin/model-settings")
+    || path.StartsWithSegments("/opencode/admin/model-limits")))
+  {
+    var channel = UpdaterChannelInfo.TryParse(context.Request.Query["channel"].ToString());
+    var teams = context.RequestServices.GetRequiredService<ExternalTeams>();
+    if (team.Length > 256 || channel is not { } target || !target.IsCustomer()
+      || await teams.AssignmentAsync(team, context.RequestAborted) != UpdaterChannelInfo.Name(target))
+    {
+      context.Response.StatusCode = StatusCodes.Status400BadRequest;
+      await context.Response.WriteAsJsonAsync(new { error = "Assign this team to the selected release channel first." }, context.RequestAborted);
+      return;
+    }
+  }
+  await next();
+});
 
 app.Use(async (context, next) =>
 {
@@ -573,6 +594,24 @@ app.MapPost("/opencode/admin/feedback", async (
 
 app.MapGet("/opencode/admin/audit", async (UpdaterAdminStore store) => Results.Json(await store.ListAuditAsync()));
 
+app.MapGet("/opencode/admin/external-teams", async (ExternalTeams teams, CancellationToken token) =>
+{
+  try { return Results.Json(await teams.ListAsync(token)); }
+  catch (InvalidOperationException error) { return Results.BadRequest(new { error = error.Message }); }
+  catch (Exception error) when (!token.IsCancellationRequested && error is HttpRequestException or JsonException or OperationCanceledException)
+  { return Results.Json(new { error = "Could not load teams from external LiteLLM" }, statusCode: 502); }
+});
+
+app.MapPut("/opencode/admin/external-teams", async (string? teamId, ExternalTeamAssignment body, ExternalTeams teams, CancellationToken token) =>
+{
+  if (string.IsNullOrWhiteSpace(teamId) || teamId.Length > 256)
+    return Results.BadRequest(new { error = "Team ID is required" });
+  if (body.Channel is not (null or "external" or "raitec-customer"))
+    return Results.BadRequest(new { error = "A customer release channel is required" });
+  await teams.SetAsync(teamId, body.Channel, token);
+  return Results.NoContent();
+});
+
 app.MapGet("/opencode/admin/modelcards", async (
   string? channel,
   ModelCardStore modelCards,
@@ -582,10 +621,12 @@ app.MapGet("/opencode/admin/modelcards", async (
 {
   if (UpdaterChannelInfo.TryParse(channel) is not { } selectedChannel)
     return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
-  var config = await configStore.LoadUpdaterOptionsAsync(selectedChannel, context.RequestAborted);
+  var config = await configStore.LoadUpdaterOptionsAsync(selectedChannel, context.RequestAborted, ModelTeam(context));
   if (selectedChannel.IsCustomer())
     modelCards = context.RequestServices.GetRequiredKeyedService<ModelCardStore>("external");
-  var cards = modelCards.BuildSnapshot(selectedChannel is UpdaterChannel.Beta or UpdaterChannel.AiGilde, config.ProviderConfig);
+  var cards = ModelTeam(context) is { } team
+    ? await modelCards.BuildTeamSnapshotAsync(team, config.ProviderConfig, context.RequestAborted)
+    : modelCards.BuildSnapshot(selectedChannel is UpdaterChannel.Beta or UpdaterChannel.AiGilde, config.ProviderConfig);
   return Results.Json(new
     {
       version = config.Version,
@@ -603,6 +644,11 @@ app.MapPost("/opencode/admin/modelcards/sync", async (string? channel, ModelCard
 {
   if (UpdaterChannelInfo.TryParse(channel) is { } catalogChannel && catalogChannel.IsCustomer())
     modelCards = context.RequestServices.GetRequiredKeyedService<ModelCardStore>("external");
+  if (ModelTeam(context) is { } team)
+  {
+    var snapshot = await modelCards.BuildTeamSnapshotAsync(team, new ProviderConfigOptions(), context.RequestAborted);
+    return Results.Json(new { synced = true, count = snapshot.ModelCount });
+  }
   var synced = await modelCards.SyncAsync(context.RequestAborted, force: true);
   var (source, syncedAt, count) = modelCards.GetSyncInfo();
   return Results.Json(new { synced, source, synced_at = syncedAt, count });
@@ -617,25 +663,29 @@ app.MapGet("/opencode/admin/model-limits/report", async (
 {
   if (UpdaterChannelInfo.TryParse(channel) is not { } selectedChannel)
     return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
-  var config = await configStore.LoadUpdaterOptionsAsync(selectedChannel, context.RequestAborted);
+  var config = await configStore.LoadUpdaterOptionsAsync(selectedChannel, context.RequestAborted, ModelTeam(context));
   if (selectedChannel.IsCustomer())
     modelCards = context.RequestServices.GetRequiredKeyedService<ModelCardStore>("external");
+  var team = ModelTeam(context);
+  var teamCatalog = team is null ? null : await modelCards.BuildTeamSnapshotAsync(team, config.ProviderConfig, context.RequestAborted);
+  string[] Matches(string pattern) => teamCatalog is null ? modelCards.MatchModels(pattern)
+    : teamCatalog.Models.Where(model => ModelCardStore.ScoreRule(pattern, model.Model) >= 0).Select(model => model.Model).ToArray();
   var limits = config.ProviderConfig.AiFactory.ModelLimits
     .Select((rule) =>
     {
-      var matched = modelCards.MatchModels(rule.Pattern);
+      var matched = Matches(rule.Pattern);
       return new ModelLimitReportEntry(rule.Pattern, matched, matched.Length == 0 && rule.Pattern != "*", rule.Pattern == "*");
     })
     .ToArray();
   var visibility = config.ProviderConfig.AiFactory.ModelVisibility
     .Select((rule) =>
     {
-      var matched = modelCards.MatchModels(rule.Pattern);
+      var matched = Matches(rule.Pattern);
       return new ModelVisibilityReportEntry(rule.Pattern, rule.Visible, matched.Length == 0 && rule.Pattern != "*", rule.Pattern == "*");
     })
     .ToArray();
   var (source, syncedAt, count) = modelCards.GetSyncInfo();
-  return Results.Json(new ModelLimitsReport(selectedChannel is UpdaterChannel.Beta or UpdaterChannel.AiGilde, count, source, syncedAt == DateTimeOffset.MinValue ? null : syncedAt, limits, visibility));
+  return Results.Json(new ModelLimitsReport(selectedChannel is UpdaterChannel.Beta or UpdaterChannel.AiGilde, teamCatalog?.ModelCount ?? count, team is null ? source : "litellm:/v1/models (team)", syncedAt == DateTimeOffset.MinValue ? null : syncedAt, limits, visibility));
 });
 
 app.MapPost("/opencode/admin/model-limits/cleanup", async (
@@ -654,15 +704,15 @@ app.MapPost("/opencode/admin/model-limits/cleanup", async (
   if (patterns.Length == 0) return Results.BadRequest(new { error = "No removable patterns provided" });
   if (UpdaterChannelInfo.TryParse(channel) is not { } selectedChannel)
     return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
-  var removed = await configStore.RemoveModelPatternsAsync(selectedChannel, patterns, context.RequestAborted);
+  var removed = await configStore.RemoveModelPatternsAsync(selectedChannel, patterns, context.RequestAborted, ModelTeam(context));
   return Results.Json(new { channel = UpdaterChannelName(selectedChannel), removed, patterns });
 });
 
-app.MapPost("/opencode/admin/provider-settings/sync-external", async (string? channel, UpdaterConfigStore configStore, CancellationToken cancellationToken) =>
+app.MapPost("/opencode/admin/provider-settings/sync-external", async (string? channel, UpdaterConfigStore configStore, HttpContext context) =>
 {
   var target = channel is null ? UpdaterChannel.External : UpdaterChannelInfo.TryParse(channel);
   if (target is not { } customer || !customer.IsCustomer()) return Results.BadRequest(new { error = "Customer channel required" });
-  await configStore.SyncExternalPolicyAsync(customer, cancellationToken);
+  await configStore.SyncExternalPolicyAsync(customer, context.RequestAborted, ModelTeam(context));
   return Results.NoContent();
 });
 
@@ -674,7 +724,7 @@ app.MapGet("/opencode/admin/provider-settings", async (
 {
   if (UpdaterChannelInfo.TryParse(channel) is not { } selectedChannel)
     return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
-  var config = await configStore.LoadUpdaterOptionsAsync(selectedChannel, context.RequestAborted);
+  var config = await configStore.LoadUpdaterOptionsAsync(selectedChannel, context.RequestAborted, ModelTeam(context));
   return Results.Json(ProviderDefaults.Read(config.ProviderConfig));
 });
 
@@ -692,7 +742,8 @@ app.MapPut("/opencode/admin/provider-settings", async (
   return Results.Json(await configStore.SaveProviderSettingsAsync(
     selectedChannel,
     settings,
-    context.RequestAborted
+    context.RequestAborted,
+    ModelTeam(context)
   ));
 });
 
@@ -710,8 +761,18 @@ app.MapPut("/opencode/admin/model-settings", async (
     return Results.BadRequest(new { error = "Context and output must be positive" });
   if (UpdaterChannelInfo.TryParse(channel) is { } catalogChannel && catalogChannel.IsCustomer())
     modelCards = context.RequestServices.GetRequiredKeyedService<ModelCardStore>("external");
-  await modelCards.SyncAsync(context.RequestAborted);
-  var maxInputTokens = modelCards.GetMaxInputTokens(model);
+  var team = ModelTeam(context);
+  int? maxInputTokens;
+  if (team is null)
+  {
+    await modelCards.SyncAsync(context.RequestAborted);
+    maxInputTokens = modelCards.GetMaxInputTokens(model);
+  }
+  else
+  {
+    var snapshot = await modelCards.BuildTeamSnapshotAsync(team, new ProviderConfigOptions(), context.RequestAborted);
+    maxInputTokens = snapshot.Models.FirstOrDefault(card => string.Equals(card.Model, model, StringComparison.OrdinalIgnoreCase))?.LiteLLM?.MaxInputTokens;
+  }
   if (settings.Context is not null && maxInputTokens is not null && settings.Context > maxInputTokens)
     return Results.BadRequest(new { error = $"Context cannot exceed LiteLLM max_input_tokens ({maxInputTokens})" });
   var reasoningVariants = (settings.ReasoningVariants ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -724,7 +785,7 @@ app.MapPut("/opencode/admin/model-settings", async (
 
   if (UpdaterChannelInfo.TryParse(channel) is not { } selectedChannel)
     return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
-  var result = await configStore.SaveModelSettingsAsync(model, selectedChannel, settings, context.RequestAborted);
+  var result = await configStore.SaveModelSettingsAsync(model, selectedChannel, settings, context.RequestAborted, ModelTeam(context));
   return Results.Json(result);
 });
 
@@ -761,14 +822,25 @@ app.MapPost("/opencode/admin/model-settings/sync-context", async (
     return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
   if (UpdaterChannelInfo.TryParse(channel) is { } catalogChannel && catalogChannel.IsCustomer())
     modelCards = context.RequestServices.GetRequiredKeyedService<ModelCardStore>("external");
-  await modelCards.SyncAsync(context.RequestAborted);
-  var maxInputTokens = modelCards.GetMaxInputTokens(model);
+  var team = ModelTeam(context);
+  int? maxInputTokens;
+  if (team is null)
+  {
+    await modelCards.SyncAsync(context.RequestAborted);
+    maxInputTokens = modelCards.GetMaxInputTokens(model);
+  }
+  else
+  {
+    var snapshot = await modelCards.BuildTeamSnapshotAsync(team, new ProviderConfigOptions(), context.RequestAborted);
+    maxInputTokens = snapshot.Models.FirstOrDefault(card => string.Equals(card.Model, model, StringComparison.OrdinalIgnoreCase))?.LiteLLM?.MaxInputTokens;
+  }
   if (maxInputTokens is null) return Results.NotFound(new { error = $"LiteLLM has no max_input_tokens value for {model}" });
   return Results.Json(new { context = await configStore.SyncModelContextAsync(
     model,
     selectedChannel,
     maxInputTokens.Value,
-    context.RequestAborted
+    context.RequestAborted,
+    ModelTeam(context)
   ) });
 });
 
@@ -781,7 +853,7 @@ app.MapDelete("/opencode/admin/model-settings", async (
 {
   if (UpdaterChannelInfo.TryParse(channel) is not { } selectedChannel)
     return Results.BadRequest(new { error = "channel must be normal, beta, ai-gilde, external, or raitec-customer" });
-  return await configStore.RemoveModelSettingsAsync(model, selectedChannel, context.RequestAborted)
+  return await configStore.RemoveModelSettingsAsync(model, selectedChannel, context.RequestAborted, ModelTeam(context))
     ? Results.NoContent()
     : Results.NotFound();
 });
@@ -1159,6 +1231,8 @@ static string BuildLiteLLMKeyListUrl(UpdaterBetaOptions beta) =>
 
 static string UpdaterChannelName(UpdaterChannel channel) => UpdaterChannelInfo.Name(channel);
 
+static string? ModelTeam(HttpContext context) => context.Request.Query["teamId"].FirstOrDefault() is { Length: > 0 } id ? id : null;
+
 static int ChannelPositiveThreshold(UpdaterChannel channel, UpdaterBetaOptions options) =>
   Math.Max(1, (int)Math.Ceiling((channel == UpdaterChannel.Beta ? options.Users : options.AiGildeUsers).Length / 2.0));
 
@@ -1265,6 +1339,11 @@ static async Task EnsureAdminTablesAsync(DbConnection connection, IWebHostEnviro
     CREATE UNIQUE INDEX IF NOT EXISTS UpdaterReleases_RaitecVersion
     ON UpdaterReleases (Version)
     WHERE Channel = 'raitec-customer';
+
+    CREATE TABLE IF NOT EXISTS ExternalTeamAssignments (
+      TeamId TEXT PRIMARY KEY NOT NULL,
+      Channel TEXT NOT NULL
+    );
 
     CREATE TABLE IF NOT EXISTS UpdaterMcpConfigs (
       Channel TEXT NOT NULL,
@@ -1491,6 +1570,12 @@ sealed class ModelCardStore(UpdaterConfigStore configStore, IHttpClientFactory c
     return BuildSnapshot(models, false, providerConfig, includeHidden: false);
   }
 
+  public async Task<ModelCardSnapshot> BuildTeamSnapshotAsync(string team, ProviderConfigOptions policy, CancellationToken cancellationToken)
+  {
+    var models = await TryLoadModelsAsync(new UpdaterBetaOptions { LiteLLM = external!.LiteLLM }, cancellationToken, team: team);
+    return BuildSnapshot(models, false, policy, includeHidden: true);
+  }
+
   ModelCardSnapshot BuildSnapshot(ModelCardData[] catalog, bool isBeta, ProviderConfigOptions providerConfig, bool includeHidden)
   {
     var models = catalog.Select((model) =>
@@ -1622,12 +1707,16 @@ sealed class ModelCardStore(UpdaterConfigStore configStore, IHttpClientFactory c
       .ToArray();
   }
 
-  async Task<ModelCardData[]> TryLoadModelsAsync(UpdaterBetaOptions beta, CancellationToken cancellationToken, string? userKey = null)
+  async Task<ModelCardData[]> TryLoadModelsAsync(UpdaterBetaOptions beta, CancellationToken cancellationToken, string? userKey = null, string? team = null)
   {
-    using var request = new HttpRequestMessage(HttpMethod.Get, BuildLiteLLMUrl(beta, beta.LiteLLM.ModelsPath));
+    var url = BuildLiteLLMUrl(beta, beta.LiteLLM.ModelsPath);
+    if (team is not null) url = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(url, "team_id", team);
+    using var request = new HttpRequestMessage(HttpMethod.Get, url);
     if (userKey is null) AddLiteLLMAuth(request, beta);
-    else request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", userKey);
+    var bearer = userKey ?? (team is null ? null : beta.LiteLLM.ApiKey.Trim());
+    if (!string.IsNullOrEmpty(bearer)) request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer);
     using var response = await clientFactory.CreateClient(external is null ? "" : "external-litellm").SendAsync(request, cancellationToken);
+    if (team is not null) response.EnsureSuccessStatusCode();
     if (!response.IsSuccessStatusCode) return [];
     await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
     using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
@@ -2001,12 +2090,12 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
   readonly SemaphoreSlim gate = new(1, 1);
   readonly JsonSerializerOptions json = new() { WriteIndented = true };
 
-  public async Task<ModelSettingsRequest> SaveModelSettingsAsync(string model, UpdaterChannel channel, ModelSettingsRequest settings, CancellationToken cancellationToken)
+  public async Task<ModelSettingsRequest> SaveModelSettingsAsync(string model, UpdaterChannel channel, ModelSettingsRequest settings, CancellationToken cancellationToken, string? team = null)
   {
     await gate.WaitAsync(cancellationToken);
     try
     {
-      var root = await LoadChannelAsync(channel, cancellationToken);
+      var root = await LoadChannelAsync(channel, cancellationToken, team);
       var limits = GetModelLimits(root);
       var existing = limits
         .OfType<JsonObject>()
@@ -2041,7 +2130,7 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
         if (existingVisibility is null) visibility.Add(visibilityRule);
         visibilityRule["visible"] = settings.Visible;
       }
-      await SaveAsync(root, channel, cancellationToken);
+      await SaveAsync(root, channel, cancellationToken, team);
       return settings;
     }
     finally
@@ -2050,13 +2139,13 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
     }
   }
 
-  public async Task SyncExternalPolicyAsync(UpdaterChannel channel, CancellationToken cancellationToken)
+  public async Task SyncExternalPolicyAsync(UpdaterChannel channel, CancellationToken cancellationToken, string? team = null)
   {
     await gate.WaitAsync(cancellationToken);
     try
     {
       var source = GetObject(GetObject(await LoadChannelAsync(UpdaterChannel.Normal, cancellationToken), "Updater"), "ProviderConfig");
-      var target = await LoadChannelAsync(channel, cancellationToken);
+      var target = await LoadChannelAsync(channel, cancellationToken, team);
       var provider = GetObject(GetObject(target, "Updater"), "ProviderConfig");
       foreach (var field in new[] { "model", "small_model", "agents", "compaction" })
         CopyPolicyField(source, provider, field);
@@ -2064,7 +2153,7 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
       var targetFactory = GetObject(provider, "aifactory");
       foreach (var field in new[] { "model_limits", "model_visibility" })
         CopyPolicyField(sourceFactory, targetFactory, field);
-      await SaveAsync(target, channel, cancellationToken);
+      await SaveAsync(target, channel, cancellationToken, team);
     }
     finally { gate.Release(); }
   }
@@ -2075,17 +2164,17 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
     else target.Remove(field);
   }
 
-  public async Task<ProviderSettingsRequest> SaveProviderSettingsAsync(UpdaterChannel channel, ProviderSettingsRequest settings, CancellationToken cancellationToken)
+  public async Task<ProviderSettingsRequest> SaveProviderSettingsAsync(UpdaterChannel channel, ProviderSettingsRequest settings, CancellationToken cancellationToken, string? team = null)
   {
     await gate.WaitAsync(cancellationToken);
     try
     {
-      var root = await LoadChannelAsync(channel, cancellationToken);
+      var root = await LoadChannelAsync(channel, cancellationToken, team);
       var provider = GetObject(GetObject(root, "Updater"), "ProviderConfig");
       provider["model"] = settings.Model?.Trim();
       provider["small_model"] = settings.SmallModel?.Trim();
       ProviderDefaults.Apply(provider, settings);
-      await SaveAsync(root, channel, cancellationToken);
+      await SaveAsync(root, channel, cancellationToken, team);
       return settings;
     }
     finally
@@ -2094,12 +2183,12 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
     }
   }
 
-  public async Task<int> SyncModelContextAsync(string model, UpdaterChannel channel, int context, CancellationToken cancellationToken)
+  public async Task<int> SyncModelContextAsync(string model, UpdaterChannel channel, int context, CancellationToken cancellationToken, string? team = null)
   {
     await gate.WaitAsync(cancellationToken);
     try
     {
-      var root = await LoadChannelAsync(channel, cancellationToken);
+      var root = await LoadChannelAsync(channel, cancellationToken, team);
       var limits = GetModelLimits(root);
       var rule = limits
         .OfType<JsonObject>()
@@ -2110,7 +2199,7 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
         limits.Add(rule);
       }
       rule["context"] = context;
-      await SaveAsync(root, channel, cancellationToken);
+      await SaveAsync(root, channel, cancellationToken, team);
       return context;
     }
     finally
@@ -2119,12 +2208,12 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
     }
   }
 
-  public async Task<bool> RemoveModelSettingsAsync(string model, UpdaterChannel channel, CancellationToken cancellationToken)
+  public async Task<bool> RemoveModelSettingsAsync(string model, UpdaterChannel channel, CancellationToken cancellationToken, string? team = null)
   {
     await gate.WaitAsync(cancellationToken);
     try
     {
-      var root = await LoadChannelAsync(channel, cancellationToken);
+      var root = await LoadChannelAsync(channel, cancellationToken, team);
       var limits = GetModelLimits(root);
       var existing = limits
         .OfType<JsonObject>()
@@ -2136,7 +2225,7 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
         .FirstOrDefault((rule) => string.Equals(rule["pattern"]?.GetValue<string>(), model, StringComparison.OrdinalIgnoreCase));
       if (existingVisibility is not null) visibility.Remove(existingVisibility);
       if (existing is null && existingVisibility is null) return false;
-      await SaveAsync(root, channel, cancellationToken);
+      await SaveAsync(root, channel, cancellationToken, team);
       return true;
     }
     finally
@@ -2145,12 +2234,12 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
     }
   }
 
-  public async Task<int> RemoveModelPatternsAsync(UpdaterChannel channel, IEnumerable<string> patterns, CancellationToken cancellationToken)
+  public async Task<int> RemoveModelPatternsAsync(UpdaterChannel channel, IEnumerable<string> patterns, CancellationToken cancellationToken, string? team = null)
   {
     await gate.WaitAsync(cancellationToken);
     try
     {
-      var root = await LoadChannelAsync(channel, cancellationToken);
+      var root = await LoadChannelAsync(channel, cancellationToken, team);
       var limits = GetModelLimits(root);
       var visibility = GetModelVisibility(root);
       var removed = 0;
@@ -2172,7 +2261,7 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
           visibility.Remove(rule);
         }
       }
-      if (removed > 0) await SaveAsync(root, channel, cancellationToken);
+      if (removed > 0) await SaveAsync(root, channel, cancellationToken, team);
       return removed;
     }
     finally
@@ -2181,13 +2270,14 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
     }
   }
 
-  public async Task<UpdaterOptions> LoadUpdaterOptionsAsync(UpdaterChannel channel, CancellationToken cancellationToken)
+  public async Task<UpdaterOptions> LoadUpdaterOptionsAsync(UpdaterChannel channel, CancellationToken cancellationToken, string? team = null)
   {
-    var root = await LoadChannelAsync(channel, cancellationToken);
+    var root = await LoadChannelAsync(channel, cancellationToken, team);
     var updater = root["Updater"] as JsonObject ?? new JsonObject();
     var options = JsonSerializer.Deserialize<UpdaterOptions>(updater.ToJsonString(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new UpdaterOptions();
     if (channel.IsCustomer())
     {
+      if (team is not null) options.ProviderConfig.Mcp = (await LoadUpdaterOptionsAsync(channel, cancellationToken)).ProviderConfig.Mcp;
       options.Version = "0.0.0";
       options.PublicBaseUrl = ExternalDelivery.PublicBaseUrl;
       return options;
@@ -2271,20 +2361,34 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
     return await JsonNode.ParseAsync(stream, cancellationToken: cancellationToken) as JsonObject ?? new JsonObject();
   }
 
-  async Task<JsonObject> LoadChannelAsync(UpdaterChannel channel, CancellationToken cancellationToken)
+  async Task<JsonObject> LoadChannelAsync(UpdaterChannel channel, CancellationToken cancellationToken, string? team = null)
   {
-    var path = ChannelPath(channel);
+    var path = team is null ? ChannelPath(channel) : TeamPath(team);
     if (!File.Exists(path)) return new JsonObject();
-    await using var stream = File.OpenRead(path);
+    await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
     return await JsonNode.ParseAsync(stream, cancellationToken: cancellationToken) as JsonObject ?? new JsonObject();
   }
 
-  async Task SaveAsync(JsonObject root, UpdaterChannel channel, CancellationToken cancellationToken)
+  async Task SaveAsync(JsonObject root, UpdaterChannel channel, CancellationToken cancellationToken, string? team = null)
   {
-    var path = ChannelPath(channel);
+    var path = team is null ? ChannelPath(channel) : TeamPath(team);
     Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-    await File.WriteAllTextAsync(path, root.ToJsonString(json), cancellationToken);
+    if (team is null)
+    {
+      await File.WriteAllTextAsync(path, root.ToJsonString(json), cancellationToken);
+      return;
+    }
+    var staging = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+    try
+    {
+      await File.WriteAllTextAsync(staging, root.ToJsonString(json), cancellationToken);
+      File.Move(staging, path, overwrite: true);
+    }
+    finally { File.Delete(staging); }
   }
+
+  string TeamPath(string team) => Path.Combine(environment.ContentRootPath, "data", "team-model-policies",
+    Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(team))) + ".json");
 
   string ChannelPath(UpdaterChannel channel)
   {
@@ -2758,7 +2862,7 @@ sealed class UpdaterRolloutResolver(
   {
     if (ExternalDelivery.Channel(request.HttpContext) is { } authenticated)
     {
-      var selected = await configStore.LoadUpdaterOptionsAsync(authenticated, cancellationToken);
+      var selected = await configStore.LoadUpdaterOptionsAsync(authenticated, cancellationToken, ExternalDelivery.Team(request.HttpContext));
       if (authenticated.IsCustomer())
         return new UpdaterRollout(selected, feed.TryReadVersionFromLatestYml(authenticated) ?? "0.0.0", authenticated);
       var fallback = authenticated == UpdaterChannel.Normal ? selected : await configStore.LoadUpdaterOptionsAsync(UpdaterChannel.Normal, cancellationToken);

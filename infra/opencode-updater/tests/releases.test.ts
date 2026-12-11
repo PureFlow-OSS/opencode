@@ -25,6 +25,14 @@ test("publishes durable staged releases without feedback and rolls back failed p
     port: 0,
     fetch(request) {
       const key = request.headers.get("authorization")
+      const url = new URL(request.url)
+      if (key === "Bearer catalog-key" && url.pathname === "/team/list") return Response.json([
+        { team_id: "customer-team", team_alias: "Customer A" },
+        { team_id: "other-team", team_alias: "Customer B" },
+        { team_id: "raitec-team", team_alias: "Raitec" },
+      ])
+      if (key === "Bearer catalog-key" && url.pathname === "/v1/models")
+        return Response.json({ data: [{ id: url.searchParams.get("team_id") === "other-team" ? "team-b-model" : "customer-model", max_input_tokens: 10000 }] })
       if (key !== "Bearer customer-key" && key !== "Bearer other-team-key" && key !== "Bearer raitec-key") return new Response(null, { status: 401 })
       if (new URL(request.url).pathname === "/v1/models")
         return Response.json({ data: [{ id: "customer-model", max_input_tokens: 10000 }] })
@@ -55,7 +63,7 @@ test("publishes durable staged releases without feedback and rolls back failed p
         mcp: { private: { type: "remote", url: "http://internal.test/mcp", use_http_proxy: true } },
       },
     },
-    UpdaterExternal: { Enabled: true, TeamId: "customer-team", RaitecTeamId: "raitec-team", LiteLLM: { BaseUrl: externalGateway.url.origin } },
+    UpdaterExternal: { Enabled: true, TeamId: "customer-team", RaitecTeamId: "raitec-team", LiteLLM: { BaseUrl: externalGateway.url.origin, ApiKey: "catalog-key" } },
     UpdaterBeta: {
       Enabled: true,
       Users: ["beta-user"],
@@ -263,9 +271,34 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2','2.0.0','2.1.0')) {
     expect((await request("/admin/releases/raitec-customer/stop", { method: "POST" })).status).toBe(200)
     expect(await (await external(raitec + "/version", "raitec-key")).text()).toBe("1.0.0")
     expect(await (await external("/version")).text()).toBe("2.0.0")
+    expect((await external("/admin/external-teams")).status).toBe(404)
+    const teams = await (await request("/admin/external-teams")).json()
+    expect(teams).toContainEqual({ id: "other-team", name: "Customer B", managed: false })
+    const assign = (team: string, channel: string | null) => request(`/admin/external-teams?teamId=${team}`, {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ channel }),
+    })
+    expect((await assign("other-team", "external")).status).toBe(204)
+    expect(await (await external("/version", "other-team-key")).text()).toBe("2.0.0")
+    expect((await external(raitec + "/feed/latest.yml", "other-team-key")).status).toBe(401)
+    const teamCatalog = await (await request("/admin/modelcards?channel=external&teamId=other-team")).json()
+    expect(teamCatalog.aifactory.models.map((model: { model: string }) => model.model)).toEqual(["team-b-model"])
+    expect((await request("/admin/provider-settings?channel=raitec-customer&teamId=other-team")).status).toBe(400)
+    expect((await request("/admin/provider-settings?channel=external&teamId=other-team", {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: "team-b-model" }),
+    })).status).toBe(200)
+    expect((await request("/admin/model-settings?channel=external&teamId=other-team&model=team-b-model", {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ context: 8000, visible: true }),
+    })).status).toBe(200)
+    const teamPolicy = await (await external("/provider-config.json", "other-team-key")).json()
+    expect(teamPolicy).toMatchObject({ model: "team-b-model", aifactory: { model_limits: [{ pattern: "team-b-model", context: 8000 }] } })
+    const legacyPolicy = await (await external("/provider-config.json")).json()
+    expect(legacyPolicy).toMatchObject({ model: "customer-model" })
+    expect(legacyPolicy.aifactory.model_limits).toHaveLength(0)
+    expect((await assign("customer-team", null)).status).toBe(204)
+    expect((await external("/provider-config.json")).status).toBe(401)
     expect((await request("/admin/releases/external/stop", { method: "POST" })).status).toBe(200)
-    expect(await (await external("/version")).text()).toBe("1.0.0")
-    expect((await external("/feed/installer.exe")).status).toBe(503)
+    expect(await (await external("/version", "other-team-key")).text()).toBe("1.0.0")
+    expect((await external("/feed/installer.exe", "other-team-key")).status).toBe(503)
     for (const channel of ["beta", "ai-gilde", "normal"]) {
       expect((await request(`/admin/releases/${channel}/stop`, { method: "POST" })).status).toBe(200)
       const paused = await request("/version", { headers: headers(channel) })
@@ -312,6 +345,8 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2','2.0.0','2.1.0')) {
       if (Date.now() > deadline) throw new Error("Restarted updater did not become ready")
       await Bun.sleep(25)
     }
+    expect(await (await external("/provider-config.json", "other-team-key")).json()).toMatchObject({ model: "team-b-model" })
+    expect((await external("/provider-config.json")).status).toBe(401)
     expect((await status()).channels.every((item: { stopped: boolean }) => item.stopped)).toBe(true)
     for (const channel of ["beta", "ai-gilde", "normal"])
       expect((await request(`/admin/releases/${channel}/clear`, { method: "POST" })).status).toBe(200)

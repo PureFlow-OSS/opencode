@@ -45,6 +45,11 @@ type FeedbackAttachment = {
 
 export type ReleaseChannel = "beta" | "ai-gilde" | "normal" | "external" | "raitec-customer"
 
+export type CustomerChannel = "external" | "raitec-customer"
+export type ExternalTeam = { id: string; name: string; channel?: CustomerChannel; managed: boolean }
+
+const teamQuery = (teamId: string) => teamId ? "&teamId=" + encodeURIComponent(teamId) : ""
+
 type ModelChannel = ReleaseChannel
 
 export type ReleaseChannelStatus = {
@@ -371,21 +376,34 @@ export class ApiService {
     })
   }
 
-  async listModelCards(channel: ModelChannel = "normal") {
+  async listExternalTeams() {
+    return this.readJson<ExternalTeam[]>(await this.request("/opencode/admin/external-teams", { cache: "no-store" }))
+  }
+
+  async assignExternalTeam(teamId: string, channel: CustomerChannel | null) {
+    const response = await this.request(`/opencode/admin/external-teams?teamId=${encodeURIComponent(teamId)}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channel }),
+    })
+    if (!response.ok) throw new Error(await response.text())
+  }
+
+  async listModelCards(channel: ModelChannel = "normal", teamId = "") {
     return this.readJson<ModelCardsResponse>(
-      await this.request(`/opencode/admin/modelcards?channel=${channel}`, { cache: "no-store" }),
+      await this.request(`/opencode/admin/modelcards?channel=${channel}${teamQuery(teamId)}`, { cache: "no-store" }),
     )
   }
 
-  async getModelLimitsReport(channel: ModelChannel) {
+  async getModelLimitsReport(channel: ModelChannel, teamId = "") {
     return this.readJson<ModelLimitsReport>(
-      await this.request(`/opencode/admin/model-limits/report?channel=${channel}`, { cache: "no-store" }),
+      await this.request(`/opencode/admin/model-limits/report?channel=${channel}${teamQuery(teamId)}`, { cache: "no-store" }),
     )
   }
 
-  async cleanupModelLimits(channel: ModelChannel, patterns: string[]) {
+  async cleanupModelLimits(channel: ModelChannel, patterns: string[], teamId = "") {
     return this.readJson<{ channel: string; removed: number; patterns: string[] }>(
-      await this.request(`/opencode/admin/model-limits/cleanup?channel=${channel}`, {
+      await this.request(`/opencode/admin/model-limits/cleanup?channel=${channel}${teamQuery(teamId)}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ patterns }),
@@ -393,19 +411,19 @@ export class ApiService {
     )
   }
 
-  async syncExternalPolicy(channel: "external" | "raitec-customer") {
-    await this.request(`/opencode/admin/provider-settings/sync-external?channel=${channel}`, { method: "POST" })
+  async syncExternalPolicy(channel: "external" | "raitec-customer", teamId = "") {
+    await this.request(`/opencode/admin/provider-settings/sync-external?channel=${channel}${teamQuery(teamId)}`, { method: "POST" })
   }
 
-  async syncModelCards(channel: ModelChannel) {
+  async syncModelCards(channel: ModelChannel, teamId = "") {
     return this.readJson<{ synced: boolean; source?: string | null; synced_at?: string | null; count: number }>(
-      await this.request(`/opencode/admin/modelcards/sync?channel=${channel}`, { method: "POST" }),
+      await this.request(`/opencode/admin/modelcards/sync?channel=${channel}${teamQuery(teamId)}`, { method: "POST" }),
     )
   }
 
-  async saveModelSettings(model: string, channel: ModelChannel, settings: ModelSettings) {
+  async saveModelSettings(model: string, channel: ModelChannel, settings: ModelSettings, teamId = "") {
     return this.readJson<ModelSettings>(
-      await this.request(`/opencode/admin/model-settings?channel=${channel}&model=${encodeURIComponent(model)}`, {
+      await this.request(`/opencode/admin/model-settings?channel=${channel}${teamQuery(teamId)}&model=${encodeURIComponent(model)}`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(settings),
@@ -413,10 +431,10 @@ export class ApiService {
     )
   }
 
-  async syncModelContext(model: string, channel: ModelChannel) {
+  async syncModelContext(model: string, channel: ModelChannel, teamId = "") {
     return this.readJson<{ context: number }>(
       await this.request(
-        `/opencode/admin/model-settings/sync-context?channel=${channel}&model=${encodeURIComponent(model)}`,
+        `/opencode/admin/model-settings/sync-context?channel=${channel}${teamQuery(teamId)}&model=${encodeURIComponent(model)}`,
         {
           method: "POST",
         },
@@ -424,9 +442,9 @@ export class ApiService {
     )
   }
 
-  async resetModelSettings(model: string, channel: ModelChannel) {
+  async resetModelSettings(model: string, channel: ModelChannel, teamId = "") {
     const response = await this.request(
-      `/opencode/admin/model-settings?channel=${channel}&model=${encodeURIComponent(model)}`,
+      `/opencode/admin/model-settings?channel=${channel}${teamQuery(teamId)}&model=${encodeURIComponent(model)}`,
       { method: "DELETE" },
     )
     if (response.status === 404) throw new Error(`No exact ${channel} override exists for ${model}`)
@@ -444,15 +462,15 @@ export class ApiService {
     )
   }
 
-  async getProviderSettings(channel: ModelChannel) {
+  async getProviderSettings(channel: ModelChannel, teamId = "") {
     return this.readJson<ProviderSettings>(
-      await this.request(`/opencode/admin/provider-settings?channel=${channel}`, { cache: "no-store" }),
+      await this.request(`/opencode/admin/provider-settings?channel=${channel}${teamQuery(teamId)}`, { cache: "no-store" }),
     )
   }
 
-  async saveProviderSettings(channel: ModelChannel, settings: ProviderSettings) {
+  async saveProviderSettings(channel: ModelChannel, settings: ProviderSettings, teamId = "") {
     return this.readJson<ProviderSettings>(
-      await this.request(`/opencode/admin/provider-settings?channel=${channel}`, {
+      await this.request(`/opencode/admin/provider-settings?channel=${channel}${teamQuery(teamId)}`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(settings),

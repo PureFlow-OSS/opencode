@@ -1,7 +1,7 @@
 import { FormsModule } from "@angular/forms"
-import { Component, effect, inject, signal } from "@angular/core"
+import { Component, computed, effect, inject, signal } from "@angular/core"
 import { injectQuery } from "@tanstack/angular-query-experimental"
-import { ApiService, ModelLimitsReport, ModelSettings, ProviderSettings } from "./api.service"
+import { ApiService, CustomerChannel, ModelLimitsReport, ModelSettings, ProviderSettings } from "./api.service"
 import { ChannelPickerComponent } from "./channel-picker.component"
 
 @Component({
@@ -17,10 +17,10 @@ import { ChannelPickerComponent } from "./channel-picker.component"
         </div>
         <div class="header-actions">
           <app-channel-picker [channel]="channel()" [allowAiGilde]="true" [allowExternal]="true" [disabled]="!!promoting() || savingProvider()" (channelChange)="setChannel($event)" />
-          @if (channel() === 'external' || channel() === 'raitec-customer') {
+          @if (customerChannel() && !teamChoice()) {
             <button type="button" class="secondary" (click)="syncPolicy()" [disabled]="savingProvider()">Vorgaben aus Normal übernehmen</button>
           }
-          <button type="button" class="secondary" (click)="syncModels()" [disabled]="syncingModels()">{{ syncingModels() ? 'Refreshing…' : 'Fetch models from LiteLLM' }}</button>
+          <button type="button" class="secondary" (click)="syncModels()" [disabled]="syncingModels() || (!!teamChoice() && !teamId())">{{ syncingModels() ? 'Refreshing…' : 'Fetch models from LiteLLM' }}</button>
           <div class="count-pill">Models: {{ models().length }}</div>
         </div>
       </div>
@@ -30,9 +30,30 @@ import { ChannelPickerComponent } from "./channel-picker.component"
       @if (success()) {
         <div class="success-state">{{ success() }}</div>
       }
+      @if (customerChannel()) {
+        <div class="global-settings">
+          <label>LiteLLM-Team
+            <select [value]="teamChoice()" (change)="selectTeam($any($event.target).value)" [disabled]="teamBusy() || savingProvider() || saving()">
+              <option value="">Kanalvorgaben</option>
+              @for (team of teams.data() ?? []; track team.id) {
+                <option [value]="team.id">{{ team.name }} ({{ team.channel ?? 'kein Kanal' }})</option>
+              }
+            </select>
+          </label>
+          <button type="button" class="secondary" (click)="teams.refetch()" [disabled]="teams.isFetching()">Teams laden</button>
+          @if (teams.isError()) { <p role="alert">{{ teams.error()?.message }}</p> }
+          @if (selectedTeam(); as team) {
+            <button type="button" (click)="assignTeam()" [disabled]="teamBusy() || savingProvider() || saving() || !!teamId()">Diesem Kanal zuweisen</button>
+            @if (team.channel) {
+              <button type="button" class="secondary" (click)="assignTeam(true)" [disabled]="teamBusy() || savingProvider() || saving()">Zuweisung entfernen</button>
+            }
+          }
+        </div>
+      }
+      @if (!teamChoice() || teamId()) {
       <form class="global-settings" #providerForm="ngForm" (ngSubmit)="providerForm.valid && saveProviderSettings()">
         <div>
-          <h3>Globale Modellvorgaben</h3>
+          <h3>{{ teamId() ? "Modellvorgaben für " + selectedTeam()?.name : "Globale Modellvorgaben" }}</h3>
           <p>Diese Modelle gelten für alle OpenCode-Clients des gewählten Kanals, sofern keine lokale Konfiguration sie überschreibt.</p>
         </div>
         <label>Model
@@ -224,6 +245,7 @@ import { ChannelPickerComponent } from "./channel-picker.component"
           }
         </div>
       }
+      }
     </article>
   `,
   styleUrls: ["./model-status-panel.component.css"],
@@ -231,6 +253,22 @@ import { ChannelPickerComponent } from "./channel-picker.component"
 export class ModelStatusPanelComponent {
   readonly api = inject(ApiService)
   readonly channel = signal<"beta" | "ai-gilde" | "normal" | "external" | "raitec-customer">("beta")
+  readonly customerChannel = computed(() => {
+    const channel = this.channel()
+    return channel === "external" || channel === "raitec-customer" ? channel : undefined
+  })
+  readonly teamChoice = signal("")
+  readonly teamBusy = signal(false)
+  readonly teams = injectQuery(() => ({
+    queryKey: ["external-teams"],
+    enabled: !!this.customerChannel(),
+    queryFn: () => this.api.listExternalTeams(),
+  }))
+  readonly selectedTeam = computed(() => this.teams.data()?.find((team) => team.id === this.teamChoice()))
+  readonly teamId = computed(() => {
+    const team = this.selectedTeam()
+    return team?.managed && team.channel === this.customerChannel() ? team.id : ""
+  })
   readonly editing = signal<string | null>(null)
   readonly draft = signal<ModelSettings>({})
   readonly providerDraft = signal<ProviderSettings>({})
@@ -247,12 +285,12 @@ export class ModelStatusPanelComponent {
   readonly cleanupSelection = signal<Set<string>>(new Set())
   readonly reasoningLevels = ["low", "medium", "high", "xhigh"] as const
   readonly modelCards = injectQuery(() => ({
-    queryKey: ["model-cards", this.channel()],
-    queryFn: () => this.api.listModelCards(this.channel()),
+    queryKey: ["model-cards", this.channel(), this.teamId()],
+    queryFn: () => this.api.listModelCards(this.channel(), this.teamId()),
   }))
   readonly providerSettings = injectQuery(() => ({
-    queryKey: ["provider-settings", this.channel()],
-    queryFn: () => this.api.getProviderSettings(this.channel()),
+    queryKey: ["provider-settings", this.channel(), this.teamId()],
+    queryFn: () => this.api.getProviderSettings(this.channel(), this.teamId()),
   }))
 
   readonly models = () => this.modelCards.data()?.aifactory?.models ?? []
@@ -265,14 +303,40 @@ export class ModelStatusPanelComponent {
   }
 
   setChannel(channel: "beta" | "ai-gilde" | "normal" | "external" | "raitec-customer") {
-    if (this.promoting() || this.savingProvider()) return
+    if (this.promoting() || this.savingProvider() || this.saving() || this.teamBusy()) return
     if (this.channel() === channel) return
     this.channel.set(channel)
+    this.selectTeam("")
+  }
+
+  selectTeam(id: string) {
+    this.teamChoice.set(id)
     this.editing.set(null)
     this.error.set(null)
     this.success.set(null)
     this.cleanupReport.set(null)
     this.cleanupSelection.set(new Set())
+  }
+
+  async assignTeam(remove = false) {
+    const channel: CustomerChannel | undefined = this.customerChannel()
+    const team = this.selectedTeam()
+    if (!channel || !team || this.teamBusy()) return
+    this.teamBusy.set(true)
+    this.error.set(null)
+    this.success.set(null)
+    try {
+      await this.api.assignExternalTeam(team.id, remove ? null : channel)
+      await this.teams.refetch()
+      this.editing.set(null)
+      this.cleanupReport.set(null)
+      this.cleanupSelection.set(new Set())
+      this.success.set(remove ? "Teamzuweisung entfernt." : "Team diesem Kanal zugewiesen.")
+    } catch (error) {
+      this.error.set(error instanceof Error ? error.message : "Teamzuweisung fehlgeschlagen.")
+    } finally {
+      this.teamBusy.set(false)
+    }
   }
 
   readonly staleEntries = () => {
@@ -314,7 +378,7 @@ export class ModelStatusPanelComponent {
     this.error.set(null)
     this.success.set(null)
     try {
-      const result = await this.api.syncModelCards(this.channel())
+      const result = await this.api.syncModelCards(this.channel(), this.teamId())
       if (!result.synced) {
         this.error.set("Sync konnte nicht ausgeführt werden — LiteLLM ist nicht konfiguriert oder ein laufender Sync blockiert")
         return
@@ -333,7 +397,7 @@ export class ModelStatusPanelComponent {
     this.error.set(null)
     this.success.set(null)
     try {
-      const report = await this.api.getModelLimitsReport(this.channel())
+      const report = await this.api.getModelLimitsReport(this.channel(), this.teamId())
       this.cleanupReport.set(report)
       this.cleanupSelection.set(new Set(this.staleEntries().map((entry) => entry.pattern)))
     } catch (error) {
@@ -360,7 +424,7 @@ export class ModelStatusPanelComponent {
     this.error.set(null)
     this.success.set(null)
     try {
-      const result = await this.api.cleanupModelLimits(this.channel(), patterns)
+      const result = await this.api.cleanupModelLimits(this.channel(), patterns, this.teamId())
       this.cleanupReport.set(null)
       this.cleanupSelection.set(new Set())
       await this.modelCards.refetch()
@@ -401,7 +465,7 @@ export class ModelStatusPanelComponent {
     this.error.set(null)
     this.success.set(null)
     try {
-      await this.api.saveProviderSettings(this.channel(), this.providerDraft())
+      await this.api.saveProviderSettings(this.channel(), this.providerDraft(), this.teamId())
       await this.providerSettings.refetch()
       this.success.set(`Vorgaben in ${this.configFile()} gespeichert`)
     } catch (error) {
@@ -437,7 +501,7 @@ export class ModelStatusPanelComponent {
     this.error.set(null)
     this.success.set(null)
     try {
-      const result = await this.api.syncModelContext(model, this.channel())
+      const result = await this.api.syncModelContext(model, this.channel(), this.teamId())
       await this.modelCards.refetch()
       this.success.set(`Synced ${model} context to ${this.formatNumber(result.context)} from LiteLLM`)
     } catch (error) {
@@ -505,7 +569,7 @@ export class ModelStatusPanelComponent {
     this.error.set(null)
     this.success.set(null)
     try {
-      await this.api.saveModelSettings(model, this.channel(), this.draft())
+      await this.api.saveModelSettings(model, this.channel(), this.draft(), this.teamId())
       this.editing.set(null)
       await this.modelCards.refetch()
       this.success.set(`Saved ${model} to ${this.configFile()}`)
@@ -521,7 +585,7 @@ export class ModelStatusPanelComponent {
     this.error.set(null)
     this.success.set(null)
     try {
-      await this.api.resetModelSettings(model, this.channel())
+      await this.api.resetModelSettings(model, this.channel(), this.teamId())
       this.editing.set(null)
       await this.modelCards.refetch()
       this.success.set(`Removed the exact ${this.channel()} override for ${model}`)

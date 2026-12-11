@@ -26,6 +26,8 @@ static class ExternalDelivery
   const string Host = "opencode.aifactory.at";
   public const string KeyHeader = "X-OpenCode-AiFactory-Api-Key";
   static readonly object ChannelKey = new();
+  static readonly object TeamKey = new();
+  public static string? Team(HttpContext context) => context.Items[TeamKey] as string;
   public static bool IsPublic(HttpContext context) => Channel(context).HasValue;
   static readonly HashSet<string> Endpoints = new(StringComparer.OrdinalIgnoreCase)
   {
@@ -65,7 +67,7 @@ static class ExternalDelivery
         && !string.IsNullOrEmpty(asset.Value)
         && System.Text.RegularExpressions.Regex.IsMatch(asset.Value, @"\A/[a-zA-Z0-9][a-zA-Z0-9._+ -]*\z")
         && !asset.Value.Contains("..", StringComparison.Ordinal);
-      if ((!internalRoute && (!settings.Enabled || string.IsNullOrWhiteSpace(raitec ? settings.RaitecTeamId : settings.TeamId))) || !HttpMethods.IsGet(request.Method) || (!Endpoints.Contains(path) && !feedAsset))
+      if ((!internalRoute && (!settings.Enabled)) || !HttpMethods.IsGet(request.Method) || (!Endpoints.Contains(path) && !feedAsset))
       {
         context.Response.StatusCode = StatusCodes.Status404NotFound;
         return;
@@ -77,8 +79,16 @@ static class ExternalDelivery
       {
         if (internalRoute)
           authorized = await context.RequestServices.GetRequiredService<UpdaterRolloutResolver>().ResolvePublicInternalAsync(key, context.RequestAborted);
-        else if (await IsValidKeyAsync(key, channel, settings, clients, cache, context.RequestAborted))
-          authorized = channel;
+        else if (await ResolveTeamAsync(key, settings, clients, cache, context.RequestAborted) is { } team)
+        {
+          var teams = context.RequestServices.GetRequiredService<ExternalTeams>();
+          var assigned = await teams.AssignmentAsync(team, context.RequestAborted);
+          if ((assigned ?? teams.LegacyChannel(team)) == UpdaterChannelInfo.Name(channel))
+          {
+            authorized = channel;
+            if (assigned is not null) context.Items[TeamKey] = team;
+          }
+        }
       }
       if (authorized is null)
       {
@@ -109,38 +119,33 @@ static class ExternalDelivery
     });
   }
 
-  static async Task<bool> IsValidKeyAsync(string key, UpdaterChannel channel, ExternalDeliveryOptions settings, IHttpClientFactory clients, IMemoryCache cache, CancellationToken cancellationToken)
+  static async Task<string?> ResolveTeamAsync(string key, ExternalDeliveryOptions settings, IHttpClientFactory clients, IMemoryCache cache, CancellationToken cancellationToken)
   {
     var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
-    var cacheKey = ("external-litellm-key", channel, hash);
-    if (cache.TryGetValue(cacheKey, out bool valid)) return valid;
+    var cacheKey = ("external-litellm-team", hash);
+    if (cache.TryGetValue(cacheKey, out string? cached)) return cached;
     var url = $"{settings.LiteLLM.BaseUrl.TrimEnd('/')}/{settings.LiteLLM.KeyInfoPath.TrimStart('/')}";
-    if (!Uri.TryCreate(url, UriKind.Absolute, out var endpoint) || endpoint.Scheme is not ("https" or "http")) return false;
+    if (!Uri.TryCreate(url, UriKind.Absolute, out var endpoint) || endpoint.Scheme is not ("https" or "http")) return null;
 
     using var message = new HttpRequestMessage(HttpMethod.Get, endpoint);
     message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
     try
     {
       using var response = await clients.CreateClient("external-litellm").SendAsync(message, cancellationToken);
-      if (!response.IsSuccessStatusCode) return false;
+      if (!response.IsSuccessStatusCode) return null;
       using var body = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
       if (body.RootElement.ValueKind != JsonValueKind.Object || !body.RootElement.TryGetProperty("info", out var info)
-        || info.ValueKind != JsonValueKind.Object) return false;
-      if (info.TryGetProperty("blocked", out var blocked) && blocked.ValueKind == JsonValueKind.True) return false;
+        || info.ValueKind != JsonValueKind.Object) return null;
+      if (info.TryGetProperty("blocked", out var blocked) && blocked.ValueKind == JsonValueKind.True) return null;
       var team = info.TryGetProperty("team_id", out var value) && value.ValueKind == JsonValueKind.String
         ? value.GetString() : null;
-      var raitecTeam = settings.RaitecTeamId?.Trim();
-      if (channel == UpdaterChannel.RaitecCustomer)
-      {
-        if (string.IsNullOrEmpty(raitecTeam) || team != raitecTeam) return false;
-      }
-      else if (team != settings.TeamId?.Trim() || team == raitecTeam) return false;
-      cache.Set(cacheKey, true, TimeSpan.FromMinutes(2));
-      return true;
+      if (string.IsNullOrWhiteSpace(team) || team.Length > 256) return null;
+      cache.Set(cacheKey, team, TimeSpan.FromMinutes(2));
+      return team;
     }
     catch (Exception error) when (error is HttpRequestException or JsonException || error is OperationCanceledException && !cancellationToken.IsCancellationRequested)
     {
-      return false;
+      return null;
     }
   }
 }
