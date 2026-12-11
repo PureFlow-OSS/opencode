@@ -152,6 +152,13 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2','2.0.0','2.1.0')) {
   }
   try {
     await ready()
+    const publicHost = { Host: "opencode.aifactory.at" }
+    const landing = await fetch(base + "/", { headers: publicHost, redirect: "manual" })
+    expect(landing.status).toBe(200)
+    expect(landing.headers.get("content-type")).toContain("text/html")
+    expect(await landing.text()).toContain("<h1 id=\"title\">OpenCode Desktop</h1>")
+    expect((await fetch(base + "/", { headers: publicHost, method: "HEAD" })).status).toBe(200)
+    expect((await fetch(base + "/", { redirect: "manual" })).headers.get("location")).toBe("/opencode/version")
     auth.browser = await idp.login(base)
     expect(auth.browser.session.status).toBe(200)
     expect(await file(`${feed("beta")}/installer.exe`).text()).toBe("installer-0.9.0")

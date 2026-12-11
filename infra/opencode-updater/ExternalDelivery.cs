@@ -53,6 +53,12 @@ static class ExternalDelivery
       }
 
       context.Response.Headers.CacheControl = "private, no-store";
+      if (request.Path == "/" && (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)))
+      {
+        await Results.Content(PublicLandingPage.Html, "text/html; charset=utf-8").ExecuteAsync(context);
+        return;
+      }
+
       var raitec = request.Path.StartsWithSegments(RaitecPath, out var suffix);
       var internalRoute = !raitec && request.Path.StartsWithSegments(InternalPath, out suffix);
       var channel = raitec ? UpdaterChannel.RaitecCustomer : UpdaterChannel.External;
