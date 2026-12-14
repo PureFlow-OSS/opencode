@@ -2797,15 +2797,29 @@ sealed class LocalFeed(string root)
     var version = Regex.Match(content, @"(?m)^\s*version:\s*[""']?(?<value>[^""'\r\n#]+)");
     if (!version.Success || string.IsNullOrWhiteSpace(expectedVersion) || version.Groups["value"].Value.Trim() != expectedVersion)
       return "Release package version does not match the release record";
-    var installer = Regex.Match(content, @"(?m)^path:\s*[""']?(?<value>[^""'\r\n#]+)");
-    if (!installer.Success) installer = Regex.Match(content, @"(?m)^\s*-\s*url:\s*[""']?(?<value>[^""'\r\n#]+)");
-    if (!installer.Success) return "Release package has no installer reference";
-    var relative = installer.Groups["value"].Value.Trim();
+    var relative = InstallerReference(content);
+    if (relative is null) return "Release package has no installer reference";
     var prefix = Path.GetFullPath(directory) + Path.DirectorySeparatorChar;
     var path = Path.GetFullPath(Path.Combine(directory, relative));
     if (!path.StartsWith(prefix, StringComparison.Ordinal) || !File.Exists(path))
       return "Release package installer is missing";
     return null;
+  }
+
+  public string? FindWindowsInstaller(UpdaterChannel channel)
+  {
+    if (!TryGet("latest.yml", channel, out var manifest)) return null;
+    var relative = InstallerReference(File.ReadAllText(manifest));
+    if (relative is null || !Regex.IsMatch(relative, @"\A[a-zA-Z0-9][a-zA-Z0-9._+ -]*\.exe\z", RegexOptions.IgnoreCase)
+      || relative.Contains("..", StringComparison.Ordinal)) return null;
+    return TryGet(relative, channel, out var installer) ? installer : null;
+  }
+
+  static string? InstallerReference(string manifest)
+  {
+    var installer = Regex.Match(manifest, @"(?m)^path:\s*[""']?(?<value>[^""'\r\n#]+)");
+    if (!installer.Success) installer = Regex.Match(manifest, @"(?m)^\s*-\s*url:\s*[""']?(?<value>[^""'\r\n#]+)");
+    return installer.Success ? installer.Groups["value"].Value.Trim() : null;
   }
 
   static string ChannelName(UpdaterChannel channel) => UpdaterChannelInfo.Name(channel);

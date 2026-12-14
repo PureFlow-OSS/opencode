@@ -145,6 +145,13 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2','2.0.0','2.1.0')) {
       headers: { Host: "opencode.aifactory.at", "X-OpenCode-AiFactory-Api-Key": key, "X-OpenCode-Version": "1.0.0", ...extra },
       redirect: "manual",
     })
+  const download = (apiKey: string, audience = "customer", origin = "https://opencode.aifactory.at") =>
+    fetch(base + "/download", {
+      method: "POST",
+      headers: { Host: "opencode.aifactory.at", Origin: origin },
+      body: new URLSearchParams({ apiKey, audience }),
+      redirect: "manual",
+    })
   const upload = async (version: string, channel = "beta") => {
     const form = new FormData()
     form.set("archive", new File([await file(`${version}.zip`).arrayBuffer()], `${version}.zip`))
@@ -156,7 +163,15 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2','2.0.0','2.1.0')) {
     const landing = await fetch(base + "/", { headers: publicHost, redirect: "manual" })
     expect(landing.status).toBe(200)
     expect(landing.headers.get("content-type")).toContain("text/html")
-    expect(await landing.text()).toContain("<h1 id=\"title\">OpenCode Desktop</h1>")
+    expect(await landing.text()).toContain("<label>API Key")
+    const denied = await download("invalid-key")
+    expect(denied.status).toBe(403)
+    expect(await denied.text()).not.toContain("invalid-key")
+    expect((await download("customer-key", "customer", "https://unrelated.example")).status).toBe(403)
+    expect((await download("customer-key")).status).toBe(404)
+    expect(await (await download("beta-key", "internal")).text()).toBe("installer-0.9.0")
+    expect((await download("beta-key", "customer")).status).toBe(403)
+    expect((await download("customer-key", "internal")).status).toBe(403)
     expect((await fetch(base + "/", { headers: publicHost, method: "HEAD" })).status).toBe(200)
     expect((await fetch(base + "/", { redirect: "manual" })).headers.get("location")).toBe("/opencode/version")
     auth.browser = await idp.login(base)
@@ -267,6 +282,11 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2','2.0.0','2.1.0')) {
     expect((await upload("2.1.0", "external")).status).toBe(400)
     expect((await upload("2.1.0", "raitec-customer")).status).toBe(200)
     expect(await (await external(raitec + "/version", "raitec-key")).text()).toBe("2.1.0")
+    const customerInstaller = await download("customer-key")
+    expect(customerInstaller.headers.get("content-disposition")).toContain("attachment; filename=installer.exe")
+    expect(customerInstaller.headers.get("cache-control")).toBe("private, no-store")
+    expect(await customerInstaller.text()).toBe("installer-2.0.0")
+    expect(await (await download("raitec-key")).text()).toBe("installer-2.1.0")
     expect(await (await external("/version")).text()).toBe("2.0.0")
     expect(await (await external(raitec + "/url", "raitec-key")).text()).toBe("https://opencode.aifactory.at/opencode/raitec-customer/feed")
     expect(await (await external(raitec + "/feed/installer.exe", "raitec-key", { range: "bytes=10-" })).text()).toBe("2.1.0")
@@ -276,6 +296,7 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2','2.0.0','2.1.0')) {
     expect((await request("/admin/provider-settings/sync-external?channel=raitec-customer", { method: "POST" })).status).toBe(204)
     expect(await (await external(raitec + "/provider-config.json", "raitec-key")).json()).toMatchObject({ model: "customer-model", mcp: {} })
     expect((await request("/admin/releases/raitec-customer/stop", { method: "POST" })).status).toBe(200)
+    expect((await download("raitec-key")).status).toBe(503)
     expect(await (await external(raitec + "/version", "raitec-key")).text()).toBe("1.0.0")
     expect(await (await external("/version")).text()).toBe("2.0.0")
     expect((await external("/admin/external-teams")).status).toBe(404)

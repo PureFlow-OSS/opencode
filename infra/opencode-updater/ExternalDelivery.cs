@@ -58,6 +58,11 @@ static class ExternalDelivery
         await Results.Content(PublicLandingPage.Html, "text/html; charset=utf-8").ExecuteAsync(context);
         return;
       }
+      if (request.Path == "/download" && HttpMethods.IsPost(request.Method))
+      {
+        await PublicLandingPage.DownloadAsync(context, settings, clients, cache);
+        return;
+      }
 
       var raitec = request.Path.StartsWithSegments(RaitecPath, out var suffix);
       var internalRoute = !raitec && request.Path.StartsWithSegments(InternalPath, out suffix);
@@ -85,15 +90,11 @@ static class ExternalDelivery
       {
         if (internalRoute)
           authorized = await context.RequestServices.GetRequiredService<UpdaterRolloutResolver>().ResolvePublicInternalAsync(key, context.RequestAborted);
-        else if (await ResolveTeamAsync(key, settings, clients, cache, context.RequestAborted) is { } team)
+        else if (await ResolveCustomerAsync(context, key, settings, clients, cache) is { } customer
+          && customer.Channel == channel)
         {
-          var teams = context.RequestServices.GetRequiredService<ExternalTeams>();
-          var assigned = await teams.AssignmentAsync(team, context.RequestAborted);
-          if ((assigned ?? teams.LegacyChannel(team)) == UpdaterChannelInfo.Name(channel))
-          {
-            authorized = channel;
-            if (assigned is not null) context.Items[TeamKey] = team;
-          }
+          authorized = channel;
+          if (customer.ManagedTeam is not null) context.Items[TeamKey] = customer.ManagedTeam;
         }
       }
       if (authorized is null)
@@ -123,6 +124,17 @@ static class ExternalDelivery
       }
       await next();
     });
+  }
+
+  public static async Task<(UpdaterChannel Channel, string? ManagedTeam)?> ResolveCustomerAsync(
+    HttpContext context, string key, ExternalDeliveryOptions settings, IHttpClientFactory clients, IMemoryCache cache)
+  {
+    if (!settings.Enabled || await ResolveTeamAsync(key, settings, clients, cache, context.RequestAborted) is not { } team)
+      return null;
+    var teams = context.RequestServices.GetRequiredService<ExternalTeams>();
+    var assigned = await teams.AssignmentAsync(team, context.RequestAborted);
+    var channel = UpdaterChannelInfo.TryParse(assigned ?? teams.LegacyChannel(team));
+    return channel is { } customer && customer.IsCustomer() ? (customer, assigned is null ? null : team) : null;
   }
 
   static async Task<string?> ResolveTeamAsync(string key, ExternalDeliveryOptions settings, IHttpClientFactory clients, IMemoryCache cache, CancellationToken cancellationToken)
