@@ -353,7 +353,7 @@ export function getConfig() {
       return {
         ...base,
         appId,
-        productName: externalBuild() ? "OpenCode External" : "OpenCode",
+        productName: "OpenCode",
         protocols: { name: "OpenCode", schemes: ["opencode"] },
         // An Icon Composer package compiles to Assets.car, which macOS 26 and later draw the app icon from
         // (Dock, Finder, system dialogs and the system icon styles). Older macOS keeps using the ICNS.

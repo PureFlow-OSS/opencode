@@ -133,6 +133,7 @@ test("external Windows installer uses its own feed and allows a custom installat
     const config = load("prod", "windows-x64")
     expect(config.appId).toBe("ai.opencode.desktop.external")
     expect(config.extraMetadata?.name).toBe("opencode-external")
+    expect(config.productName).toBe("OpenCode")
     expect(config.artifactName).toBe("opencode-external-${os}-${arch}.${ext}")
     expect(config.publish).toMatchObject({ url: "https://opencode.aifactory.at/opencode/feed", channel: "latest" })
     expect(config.nsis).toMatchObject({ perMachine: true, oneClick: false, allowToChangeInstallationDirectory: true })
