@@ -17,8 +17,10 @@ import { ChannelPickerComponent } from "./channel-picker.component"
         </div>
         <div class="header-actions">
           <app-channel-picker [channel]="channel()" [allowAiGilde]="true" [allowExternal]="true" [disabled]="!!promoting() || savingProvider()" (channelChange)="setChannel($event)" />
-          @if (customerChannel() && !teamChoice()) {
-            <button type="button" class="secondary" (click)="syncPolicy()" [disabled]="savingProvider()">Vorgaben aus Normal übernehmen</button>
+          @if (customerChannel() && (!teamChoice() || teamId())) {
+            <button type="button" class="secondary" (click)="syncPolicy()" [disabled]="savingProvider() || saving() || teamBusy()">
+              {{ teamId() ? 'Kanalvorgaben übernehmen' : 'Vorgaben aus Normal übernehmen' }}
+            </button>
           }
           <button type="button" class="secondary" (click)="syncModels()" [disabled]="syncingModels() || (!!teamChoice() && !teamId())">{{ syncingModels() ? 'Refreshing…' : 'Fetch models from LiteLLM' }}</button>
           <div class="count-pill">Models: {{ models().length }}</div>
@@ -53,8 +55,14 @@ import { ChannelPickerComponent } from "./channel-picker.component"
       @if (!teamChoice() || teamId()) {
       <form class="global-settings" #providerForm="ngForm" (ngSubmit)="providerForm.valid && saveProviderSettings()">
         <div>
-          <h3>{{ teamId() ? "Modellvorgaben für " + selectedTeam()?.name : "Globale Modellvorgaben" }}</h3>
-          <p>Diese Modelle gelten für alle OpenCode-Clients des gewählten Kanals, sofern keine lokale Konfiguration sie überschreibt.</p>
+          <h3>{{ teamId() ? "Modellvorgaben für " + selectedTeam()?.name : customerChannel() ? "Kanalvorgaben" : "Globale Modellvorgaben" }}</h3>
+          @if (teamId()) {
+            <p>„Kanalvorgaben übernehmen“ ersetzt die Modellvorgaben, Limits und Sichtbarkeitsregeln dieses Teams.</p>
+          } @else if (customerChannel()) {
+            <p>Teams mit eigener Konfiguration können diese Kanalvorgaben übernehmen.</p>
+          } @else {
+            <p>Diese Vorgaben gelten im gewählten Kanal, sofern keine lokale Konfiguration sie überschreibt.</p>
+          }
         </div>
         <label>Model
           <select [ngModel]="providerDraft().model ?? null" (ngModelChange)="setProviderModel('model', $event)" name="providerModel">
@@ -357,15 +365,20 @@ export class ModelStatusPanelComponent {
   }
 
   async syncPolicy() {
-    const channel = this.channel()
-    if (channel !== "external" && channel !== "raitec-customer") return
+    const channel = this.customerChannel()
+    const teamId = this.teamId()
+    if (!channel || (this.teamChoice() && !teamId)) return
     this.savingProvider.set(true)
     this.error.set(null)
     this.success.set(null)
     try {
-      await this.api.syncExternalPolicy(channel)
-      await Promise.all([this.providerSettings.refetch(), this.modelCards.refetch()])
-      this.success.set("Modellvorgaben aus Normal übernommen.")
+      await this.api.syncExternalPolicy(channel, teamId)
+      this.editing.set(null)
+      this.cleanupReport.set(null)
+      this.cleanupSelection.set(new Set())
+      const [settings] = await Promise.all([this.providerSettings.refetch(), this.modelCards.refetch()])
+      if (settings.data) this.providerDraft.set(settings.data)
+      this.success.set(teamId ? "Kanalvorgaben für das ausgewählte Team übernommen." : "Modellvorgaben aus Normal übernommen.")
     } catch (error) {
       this.error.set(error instanceof Error ? error.message : "Modellvorgaben konnten nicht übernommen werden.")
     } finally {

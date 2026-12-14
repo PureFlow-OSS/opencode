@@ -412,7 +412,9 @@ export class ApiService {
   }
 
   async syncExternalPolicy(channel: "external" | "raitec-customer", teamId = "") {
-    await this.request(`/opencode/admin/provider-settings/sync-external?channel=${channel}${teamQuery(teamId)}`, { method: "POST" })
+    const source = teamId ? "&source=channel" : ""
+    const response = await this.request(`/opencode/admin/provider-settings/sync-external?channel=${channel}${teamQuery(teamId)}${source}`, { method: "POST" })
+    if (!response.ok) throw new Error(await response.text())
   }
 
   async syncModelCards(channel: ModelChannel, teamId = "") {

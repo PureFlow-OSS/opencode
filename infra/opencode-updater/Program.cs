@@ -708,11 +708,14 @@ app.MapPost("/opencode/admin/model-limits/cleanup", async (
   return Results.Json(new { channel = UpdaterChannelName(selectedChannel), removed, patterns });
 });
 
-app.MapPost("/opencode/admin/provider-settings/sync-external", async (string? channel, UpdaterConfigStore configStore, HttpContext context) =>
+app.MapPost("/opencode/admin/provider-settings/sync-external", async (string? channel, string? source, UpdaterConfigStore configStore, HttpContext context) =>
 {
   var target = channel is null ? UpdaterChannel.External : UpdaterChannelInfo.TryParse(channel);
   if (target is not { } customer || !customer.IsCustomer()) return Results.BadRequest(new { error = "Customer channel required" });
-  await configStore.SyncExternalPolicyAsync(customer, context.RequestAborted, ModelTeam(context));
+  var team = ModelTeam(context);
+  if (source is not (null or "channel")) return Results.BadRequest(new { error = "Unsupported model policy source." });
+  if (source == "channel" && team is null) return Results.BadRequest(new { error = "Select a team to copy the channel policy." });
+  await configStore.SyncExternalPolicyAsync(source == "channel" ? customer : UpdaterChannel.Normal, customer, context.RequestAborted, team);
   return Results.NoContent();
 });
 
@@ -2139,12 +2142,12 @@ sealed class UpdaterConfigStore(IWebHostEnvironment environment, IConfiguration 
     }
   }
 
-  public async Task SyncExternalPolicyAsync(UpdaterChannel channel, CancellationToken cancellationToken, string? team = null)
+  public async Task SyncExternalPolicyAsync(UpdaterChannel sourceChannel, UpdaterChannel channel, CancellationToken cancellationToken, string? team)
   {
     await gate.WaitAsync(cancellationToken);
     try
     {
-      var source = GetObject(GetObject(await LoadChannelAsync(UpdaterChannel.Normal, cancellationToken), "Updater"), "ProviderConfig");
+      var source = GetObject(GetObject(await LoadChannelAsync(sourceChannel, cancellationToken), "Updater"), "ProviderConfig");
       var target = await LoadChannelAsync(channel, cancellationToken, team);
       var provider = GetObject(GetObject(target, "Updater"), "ProviderConfig");
       foreach (var field in new[] { "model", "small_model", "agents", "compaction" })

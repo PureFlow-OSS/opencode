@@ -322,6 +322,29 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2','2.0.0','2.1.0')) {
     const legacyPolicy = await (await external("/provider-config.json")).json()
     expect(legacyPolicy).toMatchObject({ model: "customer-model" })
     expect(legacyPolicy.aifactory.model_limits).toHaveLength(0)
+    const syncTeam = (channel: string, team = "") => request(
+      `/admin/provider-settings/sync-external?channel=${channel}&source=channel${team ? `&teamId=${team}` : ""}`,
+      { method: "POST" },
+    )
+    expect((await syncTeam("external")).status).toBe(400)
+    expect((await syncTeam("raitec-customer", "other-team")).status).toBe(400)
+    expect((await syncTeam("external", "customer-team")).status).toBe(400)
+    expect((await request("/admin/provider-settings?channel=external", {
+      method: "PUT", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "customer-model", small_model: "customer-model", title_model: "aifactory/customer-model", compaction_buffer: "30%" }),
+    })).status).toBe(200)
+    expect((await request("/admin/model-settings?channel=external&model=customer-model", {
+      method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ context: 12000, visible: true }),
+    })).status).toBe(200)
+    const policyHeaders = { "X-OpenCode-Config-Capabilities": "agent-compaction-defaults-v1" }
+    const channelPolicy = await (await external("/provider-config.json", "customer-key", policyHeaders)).json()
+    expect(channelPolicy).toMatchObject({
+      model: "customer-model", small_model: "customer-model",
+      agents: { title: { model: "aifactory/customer-model" } }, compaction: { buffer: "30%" },
+      aifactory: { model_limits: [{ pattern: "customer-model", context: 12000 }] },
+    })
+    expect((await syncTeam("external", "other-team")).status).toBe(204)
+    expect(await (await external("/provider-config.json", "other-team-key", policyHeaders)).json()).toEqual(channelPolicy)
     expect((await assign("customer-team", null)).status).toBe(204)
     expect((await external("/provider-config.json")).status).toBe(401)
     expect((await request("/admin/releases/external/stop", { method: "POST" })).status).toBe(200)
@@ -373,7 +396,7 @@ foreach ($version in @('1.0.0','1.0.1','1.0.2','2.0.0','2.1.0')) {
       if (Date.now() > deadline) throw new Error("Restarted updater did not become ready")
       await Bun.sleep(25)
     }
-    expect(await (await external("/provider-config.json", "other-team-key")).json()).toMatchObject({ model: "team-b-model" })
+    expect(await (await external("/provider-config.json", "other-team-key", policyHeaders)).json()).toEqual(channelPolicy)
     expect((await external("/provider-config.json")).status).toBe(401)
     expect((await status()).channels.every((item: { stopped: boolean }) => item.stopped)).toBe(true)
     for (const channel of ["beta", "ai-gilde", "normal"])
